@@ -1,8 +1,18 @@
 import express from 'express'
+import rateLimit from 'express-rate-limit'
+
+// 20 chat requests per IP per 15 minutes
+const chatRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many chat requests — please wait before trying again.' }
+})
 
 const router = express.Router()
 
-router.post('/', async (req, res) => {
+router.post('/', chatRateLimit, async (req, res) => {
   try {
     const { message, history = [] } = req.body
 
@@ -32,11 +42,11 @@ Always give actionable advice.`
         headers: {
           Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': 'http://localhost:5173',
+          'HTTP-Referer': process.env.APP_URL || 'http://localhost:5173',
           'X-Title': 'FarmLens AI'
         },
         body: JSON.stringify({
-          model: 'openrouter/free',
+          model: process.env.OPENROUTER_CHAT_MODEL || 'mistralai/mistral-7b-instruct:free',
           messages,
           max_tokens: 300
         })

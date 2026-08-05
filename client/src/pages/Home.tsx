@@ -22,8 +22,10 @@ export default function Home() {
     formData.append('image', file);
 
     try {
+      const token = localStorage.getItem('farmlens_token');
       const response = await fetch('/api/analyze', {
         method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData
       });
 

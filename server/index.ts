@@ -7,17 +7,20 @@ import chatRouter from './routes/chat.js';
 import weatherRouter from './routes/weather.js';
 import authRouter from './routes/auth.js';
 import { initDB, getScans } from './db.js';
+import { requireAuth, AuthedRequest } from './middleware/auth.js';
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware
-app.use(cors({
-  origin: 'http://localhost:5173',
-  credentials: true
-}));
+// Middleware — CORS is only needed in development (production serves React from same origin)
+if (process.env.NODE_ENV !== 'production') {
+  app.use(cors({
+    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    credentials: true
+  }));
+}
 app.use(express.json());
 
 // Health check endpoint
@@ -34,27 +37,22 @@ app.use('/api/weather', weatherRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/chat', chatRouter);
 
-app.get('/api/scans', async (_req, res) => {
+app.get('/api/scans', requireAuth, async (req: AuthedRequest, res) => {
   try {
-    const scans = await getScans();
+    const scans = await getScans(req.user!.id);
     res.json(scans);
   } catch (err) {
     console.error('Error fetching scans:', err);
-    res.status(500).json({
-      error: 'Failed to fetch scan history'
-    });
+    res.status(500).json({ error: 'Failed to fetch scan history' });
   }
 });
 
 // Serve React build in production
 if (process.env.NODE_ENV === 'production') {
-  app.use(express.static(
-    path.join(__dirname, '../../client/dist')
-  ));
+  const clientDist = process.env.CLIENT_DIST_PATH || path.join(__dirname, '../../client/dist');
+  app.use(express.static(clientDist));
   app.get('*', (_req, res) => {
-    res.sendFile(
-      path.join(__dirname, '../../client/dist/index.html')
-    );
+    res.sendFile(path.join(clientDist, 'index.html'));
   });
 }
 

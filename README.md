@@ -45,7 +45,11 @@ Upload a photo of your crop → FarmLens AI identifies the disease, confidence l
 | Frontend | React + Vite + TypeScript |
 | Styling | Tailwind CSS |
 | Backend | Node.js + Express |
-| AI Vision |  |
+| AI Vision | OpenRouter → Gemini Flash 1.5 |
+| AI Chat | OpenRouter → Mistral 7B |
+| Database | Neon PostgreSQL (serverless) |
+| Auth | JWT + bcryptjs |
+| Weather | Open-Meteo (free) |
 | Deployment | Render |
 
 ---
@@ -54,23 +58,20 @@ Upload a photo of your crop → FarmLens AI identifies the disease, confidence l
 
 ```
 farmlens-ai/
-├── client/                   # React frontend
+├── client/                   # React frontend (Vite + TypeScript)
 │   ├── src/
-│   │   ├── components/
-│   │   │   ├── UploadCard.tsx      # Image upload UI
-│   │   │   ├── ResultCard.tsx      # Disease result display
-│   │   │   └── LoadingScanner.tsx  # Scanning animation
-│   │   ├── pages/
-│   │   │   └── Home.tsx            # Main page
+│   │   ├── components/       # UploadCard, ResultCard, WeatherCard, FarmAdvisor, ScanHistory, ...
+│   │   ├── pages/            # Home.tsx (dashboard), Landing.tsx (marketing + auth)
+│   │   ├── context/          # AuthContext.tsx — JWT auth state
 │   │   └── App.tsx
-│   └── index.html
-├── server/                   # Express backend
-│   ├── routes/
-│   │   └── analyze.ts        # POST /api/analyze
-│   ├── services/
-│   │   └── gemini.ts         # Gemini Vision API logic
-│   └── index.ts
-├── .env                      # API keys (never commit)
+│   └── public/               # manifest.json, sw.js (PWA)
+├── server/                   # Express backend (TypeScript)
+│   ├── routes/               # analyze.ts, auth.ts, chat.ts, weather.ts
+│   ├── services/             # openrouter.ts, weather.ts, farmAdvisory.ts, userRepository.ts
+│   ├── middleware/           # auth.ts — requireAuth JWT middleware
+│   ├── db/                   # pool.ts — pg connection pool
+│   └── index.ts              # Express app entry point
+├── .env.example              # Environment variable template
 ├── .gitignore
 └── README.md
 ```
@@ -94,10 +95,13 @@ cd farmlens-ai
 cp .env.example .env
 ```
 
-Fill in your `.env`:
+Fill in your `.env` (see `.env.example` for all variables):
 ```env
-GEMINI_API_KEY=your_gemini_key_here
+OPENROUTER_API_KEY=your_openrouter_key_here
+DATABASE_URL=postgresql://user:password@host/dbname
+JWT_SECRET=a_long_random_secret_string
 PORT=5000
+NODE_ENV=development
 ```
 
 ### 3. Install dependencies

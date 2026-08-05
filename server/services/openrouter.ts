@@ -46,7 +46,7 @@ export async function analyzeImage(
     const response = await axios.post(
       'https://openrouter.ai/api/v1/chat/completions',
       {
-        model: 'openrouter/free',
+        model: process.env.OPENROUTER_VISION_MODEL || 'google/gemini-flash-1.5',
         messages: [
           {
             role: 'user',

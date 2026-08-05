@@ -53,7 +53,10 @@ export default function ScanHistory() {
   useEffect(() => {
     const fetchScans = async () => {
       try {
-        const response = await fetch('/api/scans');
+        const token = localStorage.getItem('farmlens_token');
+        const response = await fetch('/api/scans', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {}
+        });
         if (!response.ok) {
           throw new Error('Network response was not ok');
         }
