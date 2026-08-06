@@ -9,6 +9,10 @@ export interface Field {
   crop: string
   acreage: number | null
   created_at: string
+  /** Computed health score (0–100) updated after each scan. Null until first scan. */
+  health_score: number | null
+  /** Previous health score used to compute the trend delta. Null when no history. */
+  previous_health_score: number | null
 }
 
 interface UseScanAnalysisResult {
@@ -37,8 +41,10 @@ export function useScanAnalysis(initialFields: Field[] = []): UseScanAnalysisRes
   // would reset a user's manual selection every time the field list re-renders.
   // The condition `!selectedFieldId` makes this safe without the full dep.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing derived state from a prop change is the correct pattern here
     setFields(initialFields)
     if (!selectedFieldId && initialFields.length > 0) {
+       
       setSelectedFieldId(initialFields[0].id)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

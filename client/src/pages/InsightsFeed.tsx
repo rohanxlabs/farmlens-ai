@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from 'react'
-import { Card, Chip, SignalChip, PageLoader } from '../components/ui'
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Chip, PageLoader } from '../components/ui'
 import { authFetch } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -20,16 +21,22 @@ interface Field {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-function insightIcon(type: InsightRow['type']) {
+function insightIcon(type: InsightRow['type']): string {
   if (type === 'warn')  return '⚠️'
   if (type === 'water') return '💧'
-  return 'ℹ️'
+  return '⚡'
+}
+
+const ICON_BG: Record<InsightRow['type'], string> = {
+  warn:  'bg-rust-soft',
+  info:  'bg-sky-soft',
+  water: 'bg-gold-soft',
 }
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime()
   const mins = Math.floor(diff / 60_000)
-  if (mins < 1)  return 'Just now'
+  if (mins < 1)  return 'just now'
   if (mins < 60) return `${mins}m ago`
   const hrs = Math.floor(mins / 60)
   if (hrs < 24)  return `${hrs}h ago`
@@ -44,52 +51,62 @@ function isToday(iso: string): boolean {
          d.getDate()     === now.getDate()
 }
 
-type TypeFilter = 'All' | 'Alerts' | 'Weather' | 'Irrigation'
-
-const TYPE_FILTER_MAP: Record<TypeFilter, InsightRow['type'] | null> = {
-  All:        null,
-  Alerts:     'warn',
-  Weather:    'info',
-  Irrigation: 'water',
+function isThisWeek(iso: string): boolean {
+  if (isToday(iso)) return false
+  const diff = Date.now() - new Date(iso).getTime()
+  return diff < 7 * 24 * 60 * 60 * 1000
 }
+
+// A filter is either a type keyword or a field id (prefixed with 'field:')
+type BuiltinFilter = 'All' | 'Alerts' | 'Weather' | 'Irrigation'
 
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function InsightsFeed() {
-  const [insights, setInsights] = useState<InsightRow[]>([])
-  const [fields,   setFields]   = useState<Field[]>([])
-  const [loading,   setLoading]   = useState(true)
-  const [generating, setGenerating] = useState(false)
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('All')
+  const navigate = useNavigate()
 
-  // Expand/collapse — same pattern as ScanHistory.tsx
+  const [insights,   setInsights]   = useState<InsightRow[]>([])
+  const [fields,     setFields]     = useState<Field[]>([])
+  const [loading,    setLoading]    = useState(true)
+  const [generating, setGenerating] = useState(false)
+  const [filter,     setFilter]     = useState<string>('All') // BuiltinFilter | 'field:<id>'
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const toggleExpand = (id: string) =>
-    setExpandedId(prev => (prev === id ? null : id))
+
+  // Cached geolocation coords — used to pass real weather to generate
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null)
+
+  // ── Geo on mount (non-blocking) ──────────────────────────────────────────
+  useEffect(() => {
+    if (!navigator.geolocation) return
+    navigator.geolocation.getCurrentPosition(
+      pos => setCoords({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      () => {/* permission denied — generate will use neutral defaults */},
+      { timeout: 8000 }
+    )
+  }, [])
 
   // ── Data fetch ──────────────────────────────────────────────────────────────
-  const fetchAll = async () => {
+  const fetchAll = useCallback(async () => {
     const [ins, flds] = await Promise.all([
       authFetch('/api/insights').then(r => r.ok ? r.json() : []),
       authFetch('/api/fields').then(r => r.ok ? r.json() : []),
     ])
     setInsights(Array.isArray(ins)  ? ins  : [])
     setFields  (Array.isArray(flds) ? flds : [])
-  }
-
-  useEffect(() => {
-    fetchAll().catch(console.error).finally(() => setLoading(false))
   }, [])
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- setLoading called in finally(), not synchronously
+    fetchAll().catch(console.error).finally(() => setLoading(false))
+  }, [fetchAll])
+
+  // ── Generate — now passes real lat/lon when available ─────────────────────
   const handleGenerate = async () => {
     setGenerating(true)
     try {
-      // POST without lat/lon — weather-neutral defaults will be used server-side;
-      // if the user's browser can provide coords we could pass them, but that
-      // requires a permissions prompt which is out of scope this tier.
       await authFetch('/api/insights/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify(coords ?? {}),
       })
       await fetchAll()
     } catch (e) {
@@ -99,163 +116,227 @@ export default function InsightsFeed() {
     }
   }
 
-  // ── Client-side filtering ───────────────────────────────────────────────────
+  // ── Client-side filtering ──────────────────────────────────────────────────
   const filtered = useMemo(() => {
-    const target = TYPE_FILTER_MAP[typeFilter]
-    if (!target) return insights
-    return insights.filter(i => i.type === target)
-  }, [insights, typeFilter])
+    if (filter === 'All') return insights
+    if (filter === 'Alerts')     return insights.filter(i => i.type === 'warn')
+    if (filter === 'Weather')    return insights.filter(i => i.type === 'info')
+    if (filter === 'Irrigation') return insights.filter(i => i.type === 'water')
+    // Field filter: 'field:<id>'
+    if (filter.startsWith('field:')) {
+      const id = filter.slice(6)
+      return insights.filter(i => i.field_id === id)
+    }
+    return insights
+  }, [insights, filter])
 
-  // ── Group by Today / Earlier ────────────────────────────────────────────────
+  // ── Group: Today / This week / Earlier ─────────────────────────────────────
   const todayItems    = filtered.filter(i => isToday(i.created_at))
-  const earlierItems  = filtered.filter(i => !isToday(i.created_at))
+  const thisWeekItems = filtered.filter(i => isThisWeek(i.created_at))
+  const earlierItems  = filtered.filter(i => !isToday(i.created_at) && !isThisWeek(i.created_at))
 
   // Field name lookup
   const fieldName = (id: string | null) =>
     fields.find(f => f.id === id)?.name ?? null
 
-  // ── Loading state ───────────────────────────────────────────────────────────
+  const toggleExpand = (id: string) =>
+    setExpandedId(prev => prev === id ? null : id)
+
+  // ── Loading state ────────────────────────────────────────────────────────
   if (loading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
-      <div className="max-w-2xl mx-auto space-y-6">
+    <div className="min-h-screen bg-paper pb-24">
 
-        {/* ── Header ───────────────────────────────────────────────────── */}
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="font-display text-3xl font-semibold text-ink">Insights</h1>
-            <p className="font-sans text-sm text-ink-soft mt-1">
-              Rule-based advisories derived from scans, field health, and weather
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={generating}
-            className="bg-moss text-paper-card font-sans font-semibold text-xs px-4 py-2.5 rounded-xl mt-6 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
-          >
-            {generating ? 'Generating…' : '↻ Refresh'}
-          </button>
-        </div>
-
-        {/* ── Filter chips ─────────────────────────────────────────────── */}
-        <div className="flex flex-wrap gap-2">
-          {(['All', 'Alerts', 'Weather', 'Irrigation'] as TypeFilter[]).map(opt => (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => setTypeFilter(opt)}
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-full"
-            >
-              <Chip active={typeFilter === opt}>{opt}</Chip>
-            </button>
-          ))}
-        </div>
-
-        {/* ── Empty state ──────────────────────────────────────────────── */}
-        {insights.length === 0 ? (
-          <Card>
-            <div className="text-center py-8 space-y-3">
-              <p className="font-sans text-sm text-ink-soft">
-                No insights yet. Generate your first batch to get started.
-              </p>
-              <button
-                type="button"
-                onClick={handleGenerate}
-                disabled={generating}
-                className="bg-moss text-paper-card font-sans font-semibold text-sm px-6 py-2.5 rounded-xl disabled:opacity-50"
-              >
-                {generating ? 'Generating…' : 'Generate insights'}
-              </button>
-            </div>
-          </Card>
-        ) : filtered.length === 0 ? (
-          <Card>
-            <p className="font-sans text-sm text-ink-soft text-center py-6">
-              No insights match the current filter.
-            </p>
-          </Card>
-        ) : (
-          <div className="space-y-6">
-            {/* Today */}
-            {todayItems.length > 0 && (
-              <InsightGroup label="Today" items={todayItems} expandedId={expandedId} toggleExpand={toggleExpand} fieldName={fieldName} />
-            )}
-            {/* Earlier */}
-            {earlierItems.length > 0 && (
-              <InsightGroup label="Earlier" items={earlierItems} expandedId={expandedId} toggleExpand={toggleExpand} fieldName={fieldName} />
-            )}
-          </div>
-        )}
-
+      {/* ── Top bar ──────────────────────────────────────────────────────── */}
+      <div className="flex items-center gap-3 px-5 pt-5 pb-1">
+        <button
+          type="button"
+          onClick={() => navigate('/dashboard')}
+          aria-label="Back to dashboard"
+          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+        >
+          ←
+        </button>
+        <h1 className="font-display text-[19px] font-semibold text-ink flex-1">AI Insights</h1>
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={generating}
+          className="font-mono text-[10.5px] uppercase tracking-widest text-moss font-semibold disabled:opacity-40 focus-visible:outline-none"
+        >
+          {generating ? 'Refreshing…' : '↻ Refresh'}
+        </button>
       </div>
+
+      {/* ── Filter chips — horizontal scroll, no wrap ─────────────────────── */}
+      <div className="flex gap-2 px-5 py-4 overflow-x-auto scrollbar-hide">
+        {(['All', 'Alerts', 'Weather', 'Irrigation'] as BuiltinFilter[]).map(opt => (
+          <button
+            key={opt}
+            type="button"
+            onClick={() => setFilter(opt)}
+            className="flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-full"
+          >
+            <Chip active={filter === opt}>{opt}</Chip>
+          </button>
+        ))}
+        {/* Per-field filter chips — real field names from /api/fields */}
+        {fields.map(f => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setFilter(`field:${f.id}`)}
+            className="flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-full"
+          >
+            <Chip active={filter === `field:${f.id}`}>{f.name}</Chip>
+          </button>
+        ))}
+      </div>
+
+      {/* ── Empty state ──────────────────────────────────────────────────── */}
+      {insights.length === 0 ? (
+        <div className="px-5">
+          <div className="bg-paper-card border border-line rounded-2xl p-6 text-center space-y-3">
+            <p className="font-sans text-sm text-ink-soft">
+              No insights yet. Generate your first batch to get started.
+            </p>
+            <button
+              type="button"
+              onClick={handleGenerate}
+              disabled={generating}
+              className="bg-moss text-paper-card font-sans font-semibold text-sm px-6 py-2.5 rounded-xl disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+            >
+              {generating ? 'Generating…' : 'Generate insights'}
+            </button>
+          </div>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="px-5">
+          <div className="bg-paper-card border border-line rounded-2xl p-5 text-center">
+            <p className="font-sans text-sm text-ink-soft">No insights match the current filter.</p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {todayItems.length > 0 && (
+            <InsightGroup
+              label="Today"
+              items={todayItems}
+              expandedId={expandedId}
+              toggleExpand={toggleExpand}
+              fieldName={fieldName}
+              fields={fields}
+              navigate={navigate}
+            />
+          )}
+          {thisWeekItems.length > 0 && (
+            <InsightGroup
+              label="This week"
+              items={thisWeekItems}
+              expandedId={expandedId}
+              toggleExpand={toggleExpand}
+              fieldName={fieldName}
+              fields={fields}
+              navigate={navigate}
+            />
+          )}
+          {earlierItems.length > 0 && (
+            <InsightGroup
+              label="Earlier"
+              items={earlierItems}
+              expandedId={expandedId}
+              toggleExpand={toggleExpand}
+              fieldName={fieldName}
+              fields={fields}
+              navigate={navigate}
+            />
+          )}
+        </div>
+      )}
+
     </div>
   )
 }
 
-// ── InsightGroup sub-component ────────────────────────────────────────────────
+// ── InsightGroup ──────────────────────────────────────────────────────────────
 function InsightGroup({
   label,
   items,
   expandedId,
   toggleExpand,
   fieldName,
+  fields,
+  navigate,
 }: {
   label: string
   items: InsightRow[]
   expandedId: string | null
   toggleExpand: (id: string) => void
   fieldName: (id: string | null) => string | null
+  fields: Field[]
+  navigate: ReturnType<typeof useNavigate>
 }) {
   return (
     <section>
-      {/* Day divider */}
-      <div className="flex items-center gap-3 mb-3">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft whitespace-nowrap">
+      {/* Group label with trailing rule */}
+      <div className="flex items-center gap-2 mx-5 mb-2.5">
+        <span className="font-mono text-[10px] uppercase tracking-widest text-ink-soft whitespace-nowrap">
           {label}
-        </p>
+        </span>
         <div className="flex-1 h-px bg-line" />
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {items.map(insight => {
           const isExpanded = expandedId === insight.id
           const tag = fieldName(insight.field_id)
+          const fieldObj = fields.find(f => f.id === insight.field_id)
 
           return (
             <div
               key={insight.id}
-              className={`bg-paper-card rounded-2xl overflow-hidden border transition-colors ${
+              className={`mx-5 bg-paper-card border rounded-2xl overflow-hidden transition-colors ${
                 isExpanded ? 'border-moss-soft' : 'border-line'
               }`}
             >
-              {/* Compact row */}
+              {/* ── Compact header row ─────────────────────────────────── */}
               <button
                 type="button"
                 onClick={() => toggleExpand(insight.id)}
                 aria-expanded={isExpanded}
                 aria-controls={`insight-detail-${insight.id}`}
-                className="w-full flex items-start gap-3 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-2xl"
+                className="w-full flex items-start gap-2.5 p-3.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
               >
-                <span className="text-lg flex-shrink-0 mt-0.5" aria-hidden="true">
+                {/* Icon badge with type-coloured background */}
+                <div className={`w-7 h-7 rounded-[9px] flex-shrink-0 flex items-center justify-center text-[13px] ${ICON_BG[insight.type]}`}>
                   {insightIcon(insight.type)}
-                </span>
+                </div>
+
                 <div className="flex-1 min-w-0">
-                  <p className="font-sans font-medium text-sm text-ink">
+                  <p className="font-sans text-[12.5px] font-semibold text-ink leading-snug">
                     {insight.message}
                   </p>
-                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                    {tag && (
-                      <span className="font-mono text-[10px] text-ink-soft">{tag}</span>
+                  {/* Meta row: field tag + time */}
+                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                    {tag ? (
+                      <span className="font-mono text-[9px] bg-moss-soft text-moss px-1.5 py-0.5 rounded-lg">
+                        {tag}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[9px] bg-moss-soft text-moss px-1.5 py-0.5 rounded-lg">
+                        All fields
+                      </span>
                     )}
-                    <span className="font-mono text-[10px] text-ink-soft">
+                    <span className="font-mono text-[9px] text-ink-soft">
                       {relativeTime(insight.created_at)}
                     </span>
                   </div>
                 </div>
+
+                {/* Chevron */}
                 <span
-                  className="font-mono text-[11px] text-ink-soft ml-1 flex-shrink-0 inline-block transition-transform mt-1"
+                  className="font-mono text-[11px] text-ink-soft flex-shrink-0 mt-0.5 inline-block transition-transform duration-200"
                   style={{ transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
                   aria-hidden="true"
                 >
@@ -263,46 +344,83 @@ function InsightGroup({
                 </span>
               </button>
 
-              {/* Expanded detail panel */}
+              {/* ── Expanded detail panel ──────────────────────────────── */}
               {isExpanded && (
                 <div
                   id={`insight-detail-${insight.id}`}
-                  className="border-t border-line px-4 pb-4 pt-3 space-y-3"
+                  className="border-t border-dashed border-line bg-paper px-3.5 pb-3.5 pt-3"
+                  style={{ paddingLeft: '3.25rem' }} /* indent to align under text, past icon */
                 >
                   {/* Why text */}
-                  <p className="font-sans text-sm text-ink-soft leading-relaxed">
+                  <p className="font-sans text-[12px] text-ink-soft leading-relaxed mb-2.5">
                     {insight.why_text}
                   </p>
 
                   {/* Signal chips */}
                   {insight.signals.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 mb-2.5">
                       {insight.signals.map(sig => (
-                        <SignalChip
+                        <span
                           key={sig}
-                          icon={sig.split(' ')[0]}
-                          label={sig.split(' ').slice(1).join(' ')}
-                        />
+                          className="font-mono text-[9.5px] bg-paper-card border border-line text-ink px-2.5 py-1 rounded-full"
+                        >
+                          {sig}
+                        </span>
                       ))}
                     </div>
                   )}
 
                   {/* Confidence bar */}
-                  <div>
-                    <div className="flex justify-between items-center mb-1">
-                      <span className="font-mono text-[10px] uppercase tracking-widest text-ink-soft">
-                        Confidence
-                      </span>
-                      <span className="font-mono text-xs text-ink-soft">
-                        {insight.confidence}%
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 bg-line rounded-full overflow-hidden">
+                  <div className="flex items-center gap-2 mb-3">
+                    <div className="flex-1 h-[5px] rounded-full bg-line overflow-hidden">
                       <div
                         className="h-full rounded-full bg-moss transition-all duration-500"
                         style={{ width: `${insight.confidence}%` }}
                       />
                     </div>
+                    <span className="font-mono text-[10px] text-ink-soft flex-shrink-0">
+                      {insight.confidence}% confidence
+                    </span>
+                  </div>
+
+                  {/* Action buttons — real navigation targets */}
+                  <div className="flex gap-2">
+                    {insight.type === 'warn' && fieldObj && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/dashboard?scanFieldId=${fieldObj.id}`)}
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] bg-moss text-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                      >
+                        Scan {fieldObj.name}
+                      </button>
+                    )}
+                    {insight.type === 'water' && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/weather')}
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] bg-moss text-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                      >
+                        View weather
+                      </button>
+                    )}
+                    {insight.type === 'info' && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/weather')}
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] bg-moss text-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                      >
+                        View weather
+                      </button>
+                    )}
+                    {fieldObj && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/fields/${fieldObj.id}`)}
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] border border-line bg-transparent text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+                      >
+                        View field
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

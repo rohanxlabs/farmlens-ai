@@ -2,13 +2,13 @@
 
 > Upload a crop photo. Get an instant AI-powered disease diagnosis and treatment plan.
 
-FarmLens AI is an agriculture-focused AI SaaS that helps farmers identify crop diseases early and get actionable treatment recommendations — powered by Google Gemini Vision.
+FarmLens AI is an agriculture-focused AI SaaS that helps farmers identify crop diseases early and get actionable treatment recommendations — powered by Google Gemini Vision via OpenRouter.
 
 ---
 
 ## 🚀 Live Demo
 
-Coming soon → `https://farmlens-ai.onrender.com`
+`https://farmlens-ai.onrender.com` *(deploy in progress — clone and run locally with the steps below)*
 
 ---
 
@@ -24,17 +24,14 @@ Upload a photo of your crop → FarmLens AI identifies the disease, confidence l
 
 ## ✨ Features
 
-### v1 — Core (Current)
-- 📸 **Crop Disease Scanner** — Upload any crop photo, get instant AI diagnosis
-- 🔬 **Confidence Score** — Know how certain the AI is
-- 💊 **Treatment Plan** — Specific pesticide, dosage, and schedule
-- 📱 **Mobile-first UI** — Works on any device, no app install needed
-
-### v2 — Planned
-- 🤖 AI Farm Advisor Chat
-- 🌦️ Weather-based sowing recommendations
-- 📊 Scan history dashboard
-- 🔐 User accounts
+- 📸 **Crop Disease Scanner** — Upload any crop photo, get instant AI diagnosis with confidence score and treatment plan
+- 🗺️ **Interactive Farm Map** — Visualise all fields and their live health scores on a map
+- 📊 **Scan History** — Browse past scans, filter by field, see disease trends over time
+- 🤖 **AI Farm Advisor Chat** — Conversational assistant for crop, soil, irrigation, and pest advice
+- 🌦️ **Weather-based Recommendations** — Open-Meteo integration with real-time irrigation and spray advisories
+- 📈 **AI Insights Feed** — Automatically generated actionable insights from scan and weather data
+- 🔐 **User Accounts** — JWT + refresh-token auth, email verification, and password reset
+- 📱 **Mobile-first PWA** — Installable, works offline for core features, no app store needed
 
 ---
 
@@ -42,14 +39,17 @@ Upload a photo of your crop → FarmLens AI identifies the disease, confidence l
 
 | Layer | Technology |
 |---|---|
-| Frontend | React + Vite + TypeScript |
+| Frontend | React 18 + Vite + TypeScript (strict) |
 | Styling | Tailwind CSS |
-| Backend | Node.js + Express |
+| Backend | Node.js + Express + TypeScript (strict) |
 | AI Vision | OpenRouter → Gemini Flash 1.5 |
-| AI Chat | OpenRouter → Mistral 7B |
+| AI Chat | OpenRouter → Groq / Mistral |
 | Database | Neon PostgreSQL (serverless) |
-| Auth | JWT + bcryptjs |
-| Weather | Open-Meteo (free) |
+| Auth | JWT (access) + HttpOnly cookie (refresh) + bcryptjs |
+| Weather | Open-Meteo (free, no API key) |
+| Validation | Zod (server-side schema enforcement) |
+| Linting | ESLint flat config + typescript-eslint + react-hooks |
+| Testing | Vitest (client) + Jest + Supertest (server) |
 | Deployment | Render |
 
 ---
@@ -58,21 +58,29 @@ Upload a photo of your crop → FarmLens AI identifies the disease, confidence l
 
 ```
 farmlens-ai/
-├── client/                   # React frontend (Vite + TypeScript)
+├── client/                    # React frontend (Vite + TypeScript)
 │   ├── src/
-│   │   ├── components/       # UploadCard, ResultCard, WeatherCard, FarmAdvisor, ScanHistory, ...
-│   │   ├── pages/            # Home.tsx (dashboard), Landing.tsx (marketing + auth)
-│   │   ├── context/          # AuthContext.tsx — JWT auth state
-│   │   └── App.tsx
-│   └── public/               # manifest.json, sw.js (PWA)
-├── server/                   # Express backend (TypeScript)
-│   ├── routes/               # analyze.ts, auth.ts, chat.ts, weather.ts
-│   ├── services/             # openrouter.ts, weather.ts, farmAdvisory.ts, userRepository.ts
-│   ├── middleware/           # auth.ts — requireAuth JWT middleware
-│   ├── db/                   # pool.ts — pg connection pool
-│   └── index.ts              # Express app entry point
-├── .env.example              # Environment variable template
-├── .gitignore
+│   │   ├── components/        # UploadCard, ResultCard, ScanningLoader, BottomNav, …
+│   │   ├── components/ui/     # Pill, Chip, TrendChart, PageLoader, …
+│   │   ├── context/           # AuthContext.tsx — JWT auth state + refresh loop
+│   │   ├── hooks/             # useScanAnalysis, useWeatherLocation
+│   │   ├── lib/               # api.ts — authFetch + token store
+│   │   └── pages/             # Dashboard, FarmMap, FieldDetail, InsightsFeed,
+│   │                          #   ScanHistoryPage, WeatherDetail, Profile, FieldSetup, …
+│   ├── eslint.config.js       # ESLint flat config (TS + react-hooks)
+│   └── public/                # manifest.json, sw.js (PWA)
+├── server/                    # Express backend (TypeScript)
+│   ├── routes/                # analyze, auth, chat, fields, insights, settings, ai, …
+│   ├── services/              # openrouter, groq, fieldRepository, userRepository,
+│   │                          #   insightEngine, scanCache, loginThrottle, emailService,
+│   │                          #   authTokenStore, sessionToken, validation
+│   ├── middleware/             # auth.ts — requireAuth JWT middleware
+│   ├── db/                    # pool.ts — pg connection pool
+│   ├── prompts/               # diseaseAnalysis.ts — structured vision prompt
+│   ├── __tests__/             # Integration + unit tests (Jest + Supertest)
+│   ├── eslint.config.js       # ESLint flat config (TS strict)
+│   └── index.ts               # Express app entry point
+├── .env.example               # Environment variable template
 └── README.md
 ```
 
@@ -82,7 +90,8 @@ farmlens-ai/
 
 ### Prerequisites
 - Node.js 18+
-- A free [Google Gemini API key](https://aistudio.google.com)
+- A free [OpenRouter API key](https://openrouter.ai) (Gemini Flash 1.5 is free-tier)
+- A [Neon](https://neon.tech) PostgreSQL database (free tier)
 
 ### 1. Clone the repo
 ```bash
@@ -100,16 +109,17 @@ Fill in your `.env` (see `.env.example` for all variables):
 OPENROUTER_API_KEY=your_openrouter_key_here
 DATABASE_URL=postgresql://user:password@host/dbname
 JWT_SECRET=a_long_random_secret_string
+JWT_REFRESH_SECRET=another_long_random_secret
 PORT=5000
 NODE_ENV=development
 ```
 
 ### 3. Install dependencies
 ```bash
-# Install server deps
+# Server
 cd server && npm install
 
-# Install client deps
+# Client
 cd ../client && npm install
 ```
 
@@ -130,12 +140,13 @@ Open → `http://localhost:5173`
 
 ### `POST /api/analyze`
 
-Analyzes a crop image and returns disease diagnosis.
+Analyzes a crop image and returns disease diagnosis. Requires authentication.
 
 **Request**
 ```
 Content-Type: multipart/form-data
-Body: image (file)
+Authorization: Bearer <access_token>
+Body: image (file), fieldId? (string)
 ```
 
 **Response**
@@ -154,18 +165,39 @@ Body: image (file)
 }
 ```
 
+### `POST /api/chat`
+
+Farm advisor chat. Requires authentication.
+
+**Request**
+```json
+{ "message": "When should I irrigate my tomatoes?", "history": [] }
+```
+
+**Response**
+```json
+{ "reply": "Based on your field data..." }
+```
+
 ---
 
 ## 🗺️ Roadmap
 
 - [x] Project scaffold
-- [ ] Image upload + Gemini Vision integration
-- [ ] Disease result card UI
-- [ ] Loading / scanning animation
-- [ ] AI advisor chat
-- [ ] Weather-based recommendations
-- [ ] Scan history with Neon PostgreSQL
-- [ ] User authentication
+- [x] Image upload + Gemini Vision integration
+- [x] Disease result card UI with confidence bar
+- [x] Loading / scanning animation
+- [x] AI advisor chat (Groq)
+- [x] Weather-based recommendations (Open-Meteo)
+- [x] Scan history with Neon PostgreSQL
+- [x] User authentication (JWT + refresh tokens)
+- [x] Multi-field farm management (Farm Map, Field Detail)
+- [x] AI Insights feed (auto-generated from scan + weather data)
+- [x] Email verification + password reset
+- [x] Rate limiting + login throttling
+- [x] ESLint (flat config, TS strict + react-hooks)
+- [x] Test suites (Vitest + Jest/Supertest)
+- [x] PWA (installable, offline-ready)
 - [ ] Deploy to Render
 
 ---
@@ -177,13 +209,15 @@ User uploads crop photo
         ↓
 React frontend sends image to Express backend
         ↓
-Express sends image + prompt to Gemini 1.5 Flash Vision API
+Express resizes + compresses image (sharp, max 1024px / 85% JPEG)
         ↓
-Gemini returns structured diagnosis (disease, confidence, treatment)
+Backend sends image + structured prompt to Gemini 1.5 Flash Vision via OpenRouter
         ↓
-Backend parses and returns JSON
+Gemini returns structured JSON (disease, confidence, severity, treatment)
         ↓
-Frontend displays animated result card
+Backend validates JSON (Zod), saves scan to Neon DB, refreshes field health score
+        ↓
+Frontend displays animated result card; Dashboard reflects updated health score
 ```
 
 ---
@@ -191,17 +225,16 @@ Frontend displays animated result card
 ## 🌱 Why FarmLens?
 
 - **No hardware needed** — works on any smartphone camera
-- **Free to use** — powered by Gemini's free tier
 - **Instant results** — diagnosis in under 3 seconds
 - **Actionable** — not just "what it is" but "what to do"
+- **Full-stack TypeScript** — strict mode end-to-end, no silent `any`
+- **Production-grade** — rate limiting, token rotation, scan caching, input validation
 
 ---
 
 ## 👨‍💻 Built By
 
-**Eren** — Student developer & founder of [LearnPath AI](https://learnpath-ai.com)
-
-Building at the intersection of AI and real-world problems.
+**Rohan** — Full-stack developer building at the intersection of AI and real-world problems.
 
 ---
 

@@ -7,9 +7,8 @@ import ProtectedRoute from './components/auth/ProtectedRoute'
 import PageLoader from './components/ui/PageLoader'
 import InstallPWA from './components/InstallPWA'
 
-// ── Lazy-loaded authenticated pages ─────────────────────────────────────────
-// Each page is split into its own chunk so the initial bundle only needs to
-// load Landing + AuthModal. All authenticated routes share one Suspense boundary.
+// ── Lazy-loaded pages ────────────────────────────────────────────────────────
+const ResetPassword  = lazy(() => import('./pages/ResetPassword'))
 const Home           = lazy(() => import('./pages/Home'))
 const FieldSetup     = lazy(() => import('./pages/FieldSetup'))
 const Dashboard      = lazy(() => import('./pages/Dashboard'))
@@ -45,6 +44,14 @@ export default function App() {
         <Routes>
           {/* Public routes — no nav bar */}
           <Route path="/" element={<Landing />} />
+          <Route
+            path="/reset-password"
+            element={
+              <Suspense fallback={<PageLoader />}>
+                <ResetPassword />
+              </Suspense>
+            }
+          />
 
           {/* Design system preview — development only */}
           {UIPreview && (

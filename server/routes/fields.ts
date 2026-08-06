@@ -1,6 +1,8 @@
 import { Router } from 'express'
-import { requireAuth, AuthedRequest } from '../middleware/auth'
+import type { AuthedRequest } from '../middleware/auth';
+import { requireAuth } from '../middleware/auth'
 import { createField, getFields, getField, refreshHealthScore, deleteField } from '../services/fieldRepository'
+import { FIELD_NAME_MAX, CROP_NAME_MAX } from '../services/validation'
 
 const router = Router()
 
@@ -10,7 +12,7 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
     const fields = await getFields(req.user!.id)
     res.json(fields)
   } catch (err) {
-    console.error('Error fetching fields:', err)
+    console.error('Error fetching fields:', (err as Error).message)
     res.status(500).json({ error: 'Failed to fetch fields' })
   }
 })
@@ -19,15 +21,34 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
 router.post('/', requireAuth, async (req: AuthedRequest, res) => {
   const { name, crop, acreage } = req.body
 
-  if (!name || !crop) {
-    return res.status(400).json({ error: 'name and crop are required' })
+  if (typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'name is required' })
+  }
+  if (typeof crop !== 'string' || !crop.trim()) {
+    return res.status(400).json({ error: 'crop is required' })
+  }
+  if (name.trim().length > FIELD_NAME_MAX) {
+    return res.status(400).json({ error: `Field name must be ${FIELD_NAME_MAX} characters or fewer` })
+  }
+  if (crop.trim().length > CROP_NAME_MAX) {
+    return res.status(400).json({ error: `Crop name must be ${CROP_NAME_MAX} characters or fewer` })
+  }
+  if (acreage !== undefined && acreage !== null) {
+    const n = Number(acreage)
+    if (isNaN(n) || n < 0 || n > 1_000_000) {
+      return res.status(400).json({ error: 'acreage must be a positive number' })
+    }
   }
 
   try {
-    const field = await createField(req.user!.id, { name, crop, acreage })
+    const field = await createField(req.user!.id, {
+      name: name.trim(),
+      crop: crop.trim(),
+      acreage: acreage !== undefined && acreage !== null ? Number(acreage) : null,
+    })
     res.status(201).json(field)
   } catch (err) {
-    console.error('Error creating field:', err)
+    console.error('Error creating field:', (err as Error).message)
     res.status(500).json({ error: 'Failed to create field' })
   }
 })

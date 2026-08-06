@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { Card, StatBox, Toggle, PageLoader, Button } from '../components/ui'
+import { PageLoader } from '../components/ui'
 import { authFetch } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -23,18 +23,76 @@ interface ScanRow {
   id: number
 }
 
+// ── Toggle component (inline — matches mock pill style) ───────────────────────
+function ToggleSwitch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex flex-shrink-0 h-[19px] w-[34px] rounded-full border-2 border-transparent transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss ${checked ? 'bg-moss' : 'bg-line'}`}
+    >
+      <span className={`inline-block h-[15px] w-[15px] rounded-full bg-paper-card shadow transition-transform duration-200 ${checked ? 'translate-x-[15px]' : 'translate-x-0'}`} />
+    </button>
+  )
+}
+
+// ── SettingRow ─────────────────────────────────────────────────────────────────
+function SettingRow({
+  icon, label, value, toggle, onToggle, onTap,
+  position = 'middle',
+}: {
+  icon: string
+  label: string
+  value?: string
+  toggle?: boolean
+  onToggle?: (v: boolean) => void
+  onTap?: () => void
+  position?: 'top' | 'middle' | 'bottom' | 'only'
+}) {
+  const radius =
+    position === 'top'    ? 'rounded-t-2xl rounded-b-none' :
+    position === 'bottom' ? 'rounded-b-2xl rounded-t-none' :
+    position === 'only'   ? 'rounded-2xl' :
+                            'rounded-none'
+
+  const borderTop = position === 'top' || position === 'only' ? '' : 'border-t border-line'
+
+  const inner = (
+    <div className={`flex items-center gap-3 bg-paper-card px-3.5 py-3 ${radius} ${borderTop}`}>
+      <span className="text-sm w-5 flex-shrink-0">{icon}</span>
+      <span className="flex-1 font-sans text-[12.5px] font-medium text-ink">{label}</span>
+      {toggle !== undefined && onToggle ? (
+        <ToggleSwitch checked={toggle} onChange={onToggle} label={label} />
+      ) : (
+        <span className="font-sans text-[11px] text-ink-soft">{value}</span>
+      )}
+    </div>
+  )
+
+  if (onTap) {
+    return (
+      <button type="button" onClick={onTap} className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss">
+        {inner}
+      </button>
+    )
+  }
+  return inner
+}
+
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function Profile() {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
 
-  const [settings,      setSettings]      = useState<UserSettings | null>(null)
-  const [fields,        setFields]        = useState<Field[]>([])
-  const [scans,         setScans]         = useState<ScanRow[]>([])
-  const [dataLoading,   setDataLoading]   = useState(true)
-  const [savingKey,     setSavingKey]     = useState<string | null>(null)
+  const [settings,    setSettings]    = useState<UserSettings | null>(null)
+  const [fields,      setFields]      = useState<Field[]>([])
+  const [scans,       setScans]       = useState<ScanRow[]>([])
+  const [dataLoading, setDataLoading] = useState(true)
+  const [savingKey,   setSavingKey]   = useState<string | null>(null)
 
-  // ── Load all data on mount ──────────────────────────────────────────────────
   useEffect(() => {
     Promise.all([
       authFetch('/api/settings').then(r => r.ok ? r.json() : null),
@@ -50,10 +108,9 @@ export default function Profile() {
       .finally(() => setDataLoading(false))
   }, [])
 
-  // ── Persist a settings change immediately on toggle ─────────────────────────
+  // Persist a setting change immediately on toggle
   const patchSetting = async (key: keyof Omit<UserSettings, 'user_id'>, value: unknown) => {
     if (!settings) return
-    // Optimistic update
     setSettings(prev => prev ? { ...prev, [key]: value } : prev)
     setSavingKey(key)
     try {
@@ -62,10 +119,7 @@ export default function Profile() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [key]: value }),
       })
-      if (res.ok) {
-        const updated = await res.json()
-        setSettings(updated)
-      }
+      if (res.ok) setSettings(await res.json())
     } catch (e) {
       console.error('Failed to save setting', e)
     } finally {
@@ -73,176 +127,182 @@ export default function Profile() {
     }
   }
 
-  const handleLogOut = () => {
-    signOut()
-    navigate('/')
-  }
+  const handleLogOut = () => { signOut(); navigate('/') }
 
-  // ── Derived stats ──────────────────────────────────────────────────────────
+  // ── Derived ──────────────────────────────────────────────────────────────
   const fieldCount   = fields.length
   const scanCount    = scans.length
-  const totalAcreage = fields.reduce((sum, f) => sum + Number(f.acreage ?? 0), 0)
-
+  const totalAcreage = fields.reduce((s, f) => s + Number(f.acreage ?? 0), 0)
   const avatarLetter = (user?.email ?? 'F')[0].toUpperCase()
+  const displayName  = user?.email?.split('@')[0] ?? 'Farmer'
+
+  // "Member since {Month} {Year}" from real user.created_at
+  const memberSince = user?.created_at
+    ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+    : null
 
   if (dataLoading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
-      <div className="max-w-xl mx-auto space-y-6">
+    <div className="min-h-screen bg-paper pb-24">
 
-        {/* ── Header ───────────────────────────────────────────────────── */}
-        <div>
-          <h1 className="font-display text-3xl font-semibold text-ink">Profile</h1>
+      {/* ── Gradient profile header ───────────────────────────────────────── */}
+      <div
+        className="px-6 pt-12 pb-5 text-center"
+        style={{ background: 'linear-gradient(180deg, #E1E8D8 0%, #F1EDE3 88%)' }}
+      >
+        {/* Avatar */}
+        <div
+          className="w-16 h-16 rounded-full bg-moss-deep flex items-center justify-center mx-auto mb-2.5"
+          style={{ border: '3px solid #FBF8F0', boxShadow: '0 8px 20px rgba(0,0,0,.14)' }}
+        >
+          <span className="font-display text-[24px] font-semibold text-paper-card">{avatarLetter}</span>
         </div>
 
-        {/* ── Avatar + email ───────────────────────────────────────────── */}
-        <Card>
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-full bg-moss flex items-center justify-center flex-shrink-0">
-              <span className="font-display text-2xl font-semibold text-paper-card">
-                {avatarLetter}
-              </span>
-            </div>
-            <div>
-              <p className="font-sans font-medium text-sm text-ink">{user?.email}</p>
-              <p className="font-mono text-[10px] text-ink-soft mt-0.5">FarmLens account</p>
-            </div>
-          </div>
-        </Card>
-
-        {/* ── Stats row ────────────────────────────────────────────────── */}
-        <Card padding="p-5">
-          <div className="grid grid-cols-3 gap-4">
-            <StatBox value={fieldCount}                   label="Fields"        />
-            <StatBox value={scanCount}                    label="Scans"         />
-            <StatBox
-              value={totalAcreage > 0 ? `${totalAcreage.toFixed(1)} ac` : '—'}
-              label="Total acreage"
-            />
-          </div>
-        </Card>
-
-        {/* ── Notification settings ─────────────────────────────────────── */}
-        {settings && (
-          <Card>
-            <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-4">
-              Notifications
-            </p>
-            <div className="space-y-4">
-              {([
-                { key: 'disease_alerts',       label: 'Disease alerts',       desc: 'Alert when a scan detects disease' },
-                { key: 'weather_warnings',      label: 'Weather warnings',     desc: 'Notify on severe weather advisory' },
-                { key: 'irrigation_reminders',  label: 'Irrigation reminders', desc: 'Daily irrigation recommendation' },
-              ] as const).map(({ key, label, desc }) => (
-                <div key={key} className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="font-sans text-sm text-ink font-medium">{label}</p>
-                    <p className="font-sans text-xs text-ink-soft">{desc}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {savingKey === key && (
-                      <span className="font-mono text-[9px] text-ink-soft">saving…</span>
-                    )}
-                    <Toggle
-                      checked={settings[key]}
-                      onChange={v => patchSetting(key, v)}
-                      label={label}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
+        <h1 className="font-display text-[18px] font-semibold text-ink capitalize">{displayName}</h1>
+        {memberSince && (
+          <p className="font-sans text-[11.5px] text-ink-soft mt-0.5">Member since {memberSince}</p>
         )}
+      </div>
 
-        {/* ── Preferences ──────────────────────────────────────────────── */}
-        {settings && (
-          <Card>
-            <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-4">
-              Preferences
-            </p>
-            <div className="space-y-4">
-              {/* Units */}
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-sans text-sm text-ink font-medium">Units</p>
-                  <p className="font-sans text-xs text-ink-soft">Temperature and measurement system</p>
-                </div>
-                <select
-                  value={settings.units}
-                  onChange={e => patchSetting('units', e.target.value)}
-                  className="font-mono text-xs text-ink bg-paper border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-moss"
-                >
-                  <option value="metric">Metric (°C, kg)</option>
-                  <option value="imperial">Imperial (°F, lb)</option>
-                </select>
+      {/* ── Stats row ─────────────────────────────────────────────────────── */}
+      <div className="grid grid-cols-3 gap-2 px-5 mb-5 mt-4">
+        {[
+          { v: fieldCount,                                                        l: 'Fields'     },
+          { v: scanCount,                                                         l: 'Scans'      },
+          { v: totalAcreage > 0 ? `${totalAcreage.toFixed(1)} ac` : '—',         l: 'Total area' },
+        ].map(({ v, l }) => (
+          <div key={l} className="bg-paper-card border border-line rounded-2xl py-3 px-2 text-center">
+            <div className="font-display text-[17px] font-semibold text-ink">{v}</div>
+            <div className="font-mono text-[8px] uppercase text-ink-soft mt-0.5 tracking-wide">{l}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* ── Fields group ──────────────────────────────────────────────────── */}
+      <div className="px-5 mb-4">
+        <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mb-2">Fields</p>
+        <SettingRow
+          icon="🌾"
+          label="Manage fields"
+          value={`${fieldCount} field${fieldCount !== 1 ? 's' : ''} ›`}
+          onTap={() => navigate('/field-setup')}
+          position="only"
+        />
+      </div>
+
+      {/* ── Notifications group ───────────────────────────────────────────── */}
+      {settings && (
+        <div className="px-5 mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft">Notifications</p>
+            {/* Toggles are persisted but delivery (push/email/SMS) is not yet implemented */}
+            <span className="font-mono text-[8px] uppercase tracking-widest bg-gold-soft text-yellow-800 px-2 py-0.5 rounded-full">
+              Coming soon
+            </span>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-line">
+            {([
+              { key: 'disease_alerts',      icon: '⚠️', label: 'Disease alerts'      },
+              { key: 'weather_warnings',     icon: '🌦', label: 'Weather warnings'    },
+              { key: 'irrigation_reminders', icon: '💧', label: 'Irrigation reminders' },
+            ] as const).map(({ key, icon, label }, i, arr) => (
+              <div key={key} className={i > 0 ? 'border-t border-line' : ''}>
+                <SettingRow
+                  icon={icon}
+                  label={label}
+                  toggle={settings[key]}
+                  onToggle={v => patchSetting(key, v)}
+                  position={i === 0 ? 'top' : i === arr.length - 1 ? 'bottom' : 'middle'}
+                />
+                {savingKey === key && (
+                  <p className="font-mono text-[9px] text-ink-soft text-right px-3.5 -mt-1 pb-1">saving…</p>
+                )}
               </div>
+            ))}
+          </div>
+          <p className="font-sans text-[10.5px] text-ink-soft mt-1.5 px-1">
+            Preferences are saved. Delivery via push / email is not yet active.
+          </p>
+        </div>
+      )}
 
-              <div className="h-px bg-line" />
-
-              {/* Language */}
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-sans text-sm text-ink font-medium">Language</p>
-                  <p className="font-sans text-xs text-ink-soft">Display language preference</p>
-                </div>
+      {/* ── Preferences group ─────────────────────────────────────────────── */}
+      {settings && (
+        <div className="px-5 mb-4">
+          <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mb-2">Preferences</p>
+          <div className="overflow-hidden rounded-2xl border border-line">
+            {/* Units */}
+            <div className="flex items-center gap-3 bg-paper-card px-3.5 py-3 rounded-t-2xl">
+              <span className="text-sm w-5 flex-shrink-0">📏</span>
+              <span className="flex-1 font-sans text-[12.5px] font-medium text-ink">Units</span>
+              <select
+                value={settings.units}
+                onChange={e => patchSetting('units', e.target.value)}
+                className="font-sans text-[11px] text-ink-soft bg-transparent border-none focus:outline-none cursor-pointer"
+              >
+                <option value="metric">Metric ›</option>
+                <option value="imperial">Imperial ›</option>
+              </select>
+            </div>
+            {/* Language — preference saved, but UI is English-only until i18n is wired up */}
+            <div className="flex items-center gap-3 bg-paper-card px-3.5 py-3 border-t border-line rounded-b-2xl">
+              <span className="text-sm w-5 flex-shrink-0">🌐</span>
+              <span className="flex-1 font-sans text-[12.5px] font-medium text-ink">Language</span>
+              <div className="flex items-center gap-1.5">
                 <select
                   value={settings.language}
                   onChange={e => patchSetting('language', e.target.value)}
-                  className="font-mono text-xs text-ink bg-paper border border-line rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-moss"
+                  className="font-sans text-[11px] text-ink-soft bg-transparent border-none focus:outline-none cursor-pointer"
                 >
-                  <option value="en">English</option>
-                  <option value="hi">Hindi</option>
-                  <option value="te">Telugu</option>
-                  <option value="ta">Tamil</option>
-                  <option value="pa">Punjabi</option>
+                  <option value="en">English ›</option>
+                  <option value="hi">Hindi ›</option>
+                  <option value="te">Telugu ›</option>
+                  <option value="ta">Tamil ›</option>
+                  <option value="pa">Punjabi ›</option>
                 </select>
+                {/* UI is English-only until i18n library is integrated */}
+                <span className="font-mono text-[8px] uppercase tracking-widest bg-gold-soft text-yellow-800 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+                  EN only
+                </span>
               </div>
             </div>
-          </Card>
-        )}
+          </div>
+        </div>
+      )}
 
-        {/* ── Navigation links ─────────────────────────────────────────── */}
-        <Card padding="p-0">
-          <button
-            type="button"
-            onClick={() => navigate('/field-setup')}
-            className="w-full flex items-center justify-between px-5 py-4 font-sans text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-t-2xl"
-          >
-            <span>Manage fields</span>
-            <span className="text-ink-soft">→</span>
-          </button>
-          <div className="h-px bg-line mx-5" />
-          <button
-            type="button"
-            onClick={() => navigate('/history')}
-            className="w-full flex items-center justify-between px-5 py-4 font-sans text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
-          >
-            <span>Scan history</span>
-            <span className="text-ink-soft">→</span>
-          </button>
-          <div className="h-px bg-line mx-5" />
-          <button
-            type="button"
-            onClick={() => navigate('/map')}
-            className="w-full flex items-center justify-between px-5 py-4 font-sans text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-b-2xl"
-          >
-            <span>Farm map</span>
-            <span className="text-ink-soft">→</span>
-          </button>
-        </Card>
-
-        {/* ── Log out ──────────────────────────────────────────────────── */}
-        <Button variant="danger" fullWidth onClick={handleLogOut}>
-          Log out
-        </Button>
-
-        <footer className="text-center pt-2 pb-4">
-          <p className="font-mono text-[10px] text-ink-soft">FarmLens AI</p>
-        </footer>
-
+      {/* ── Account group ─────────────────────────────────────────────────── */}
+      <div className="px-5 mb-4">
+        <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mb-2">Account</p>
+        <div className="overflow-hidden rounded-2xl border border-line">
+          <SettingRow
+            icon="👤"
+            label="Edit profile"
+            value="›"
+            onTap={() => {/* future */}}
+            position="top"
+          />
+          <SettingRow
+            icon="🔒"
+            label="Privacy & data"
+            value="›"
+            onTap={() => {/* future */}}
+            position="bottom"
+          />
+        </div>
       </div>
+
+      {/* ── Log out ───────────────────────────────────────────────────────── */}
+      <div className="px-5 mt-2 mb-4">
+        <button
+          type="button"
+          onClick={handleLogOut}
+          className="w-full text-center font-sans text-[12px] font-semibold text-rust py-3.5 focus-visible:outline-none"
+        >
+          Log out
+        </button>
+      </div>
+
     </div>
   )
 }

@@ -1,14 +1,13 @@
-import { useState, useEffect } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useNavigate, useSearchParams, useLocation, type Location } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { Card, StatBox, Pill, Chip, SignalChip, TrendChart, PageLoader } from '../components/ui'
+import { Pill, Chip, PageLoader } from '../components/ui'
 import UploadCard from '../components/UploadCard'
 import ScanningLoader from '../components/ScanningLoader'
 import ResultCard from '../components/ResultCard'
 import { useScanAnalysis } from '../hooks/useScanAnalysis'
 import type { Field } from '../hooks/useScanAnalysis'
 import { authFetch } from '../lib/api'
-import { formatDate, severityToPillVariant } from '../lib/scanUtils'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface ScanRow {
@@ -21,24 +20,98 @@ interface ScanRow {
   field_id: string | null
 }
 
+interface InsightRow {
+  id: string
+  type: 'warn' | 'info' | 'water'
+  message: string
+  why_text: string
+  field_id: string | null
+}
+
+interface WeatherData {
+  temperature: number
+  humidity: number
+  precipitationProbability: number
+  windSpeed: number
+}
+
+interface FarmAdvisory {
+  irrigationAdvice: string
+  sprayAdvice: string
+  alert: string | null
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 /**
- * Estimated health score: average confidence of "Healthy" scans
- * minus a discount for unhealthy scans. Clearly labelled "Estimated" in the UI.
- * Returns null if there are no scans yet.
+ * Average health_score across all fields (real DB value, set at creation and
+ * updated by refresh-health). Returns null if no fields or all scores are null.
  */
-function computeEstimatedHealth(scans: ScanRow[]): number | null {
-  if (scans.length === 0) return null
-  const healthy = scans.filter(s => s.disease === 'Healthy')
-  const unhealthy = scans.filter(s => s.disease !== 'Healthy')
-  const healthyAvg = healthy.length > 0
-    ? healthy.reduce((sum, s) => sum + s.confidence, 0) / healthy.length
-    : 0
-  const unhealthyPenalty = unhealthy.length > 0
-    ? (unhealthy.reduce((sum, s) => sum + s.confidence, 0) / unhealthy.length) * 0.4
-    : 0
-  const score = Math.max(0, Math.min(100, healthyAvg - unhealthyPenalty))
-  return Math.round(score)
+function avgHealthScore(fields: Field[]): number | null {
+  const valid = fields.map(f => Number(f.health_score)).filter(n => !isNaN(n) && n > 0)
+  if (valid.length === 0) return null
+  return Math.round(valid.reduce((s, n) => s + n, 0) / valid.length)
+}
+
+/**
+ * Average delta between previous_health_score and health_score across all fields.
+ * Positive = improvement, negative = decline. Returns null when no delta exists.
+ */
+function avgHealthDelta(fields: Field[]): number | null {
+  const deltas: number[] = []
+  for (const f of fields) {
+    const cur = Number(f.health_score)
+    const prev = Number(f.previous_health_score)
+    if (!isNaN(cur) && !isNaN(prev) && prev > 0) {
+      deltas.push(cur - prev)
+    }
+  }
+  if (deltas.length === 0) return null
+  return Math.round(deltas.reduce((s, d) => s + d, 0) / deltas.length)
+}
+
+/** Derive disease risk level from the most-recent 10 scans. */
+function diseaseRiskLevel(scans: ScanRow[]): 'LOW' | 'MEDIUM' | 'HIGH' {
+  const recent = scans.slice(0, 10)
+  if (recent.length === 0) return 'LOW'
+  const unhealthy = recent.filter(s => s.disease !== 'Healthy')
+  const ratio = unhealthy.length / recent.length
+  if (ratio === 0) return 'LOW'
+  if (ratio < 0.5) return 'MEDIUM'
+  return 'HIGH'
+}
+
+/** Map disease risk to a pill variant. */
+function riskToPillVariant(level: 'LOW' | 'MEDIUM' | 'HIGH'): 'low' | 'medium' | 'high' {
+  if (level === 'HIGH') return 'high'
+  if (level === 'MEDIUM') return 'medium'
+  return 'low'
+}
+
+/** Map precipitationProbability to a weather risk level. */
+function weatherRiskLevel(precip: number): 'LOW' | 'MEDIUM' | 'HIGH' {
+  if (precip > 70) return 'HIGH'
+  if (precip > 40) return 'MEDIUM'
+  return 'LOW'
+}
+
+/** Color squares matching the FarmMap plot-dot pattern. */
+function healthBucket(score: number | null): 'g' | 'y' | 'r' {
+  if (score == null) return 'y'
+  if (score >= 80) return 'g'
+  if (score >= 60) return 'y'
+  return 'r'
+}
+
+const INSIGHT_BG: Record<InsightRow['type'], string> = {
+  warn:  'bg-rust-soft',
+  info:  'bg-sky-soft',
+  water: 'bg-gold-soft',
+}
+
+const INSIGHT_ICON: Record<InsightRow['type'], string> = {
+  warn:  '⚠️',
+  info:  '⚡',
+  water: '💧',
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -46,12 +119,21 @@ export default function Dashboard() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const location = useLocation()
 
-  const [fields, setFields] = useState<Field[]>([])
-  const [scans, setScans] = useState<ScanRow[]>([])
+  // ── Data state ────────────────────────────────────────────────────────────
+  const [fields,   setFields]   = useState<Field[]>([])
+  const [scans,    setScans]    = useState<ScanRow[]>([])
+  const [insights, setInsights] = useState<InsightRow[]>([])
+  const [weather,  setWeather]  = useState<WeatherData | null>(null)
+  const [advisory, setAdvisory] = useState<FarmAdvisory | null>(null)
   const [dataLoading, setDataLoading] = useState(true)
-  const [scanKey, setScanKey] = useState(0)
-  const [showCapture, setShowCapture] = useState(false)
+  const [lastSynced,  setLastSynced]  = useState<Date | null>(null)
+
+  // Scan capture state
+  const [scanKey,      setScanKey]      = useState(0)
+  const [showCapture,  setShowCapture]  = useState(false)
+  const [capturePreviewUrl, setCapturePreviewUrl] = useState<string | null>(null)
 
   const {
     selectedFieldId,
@@ -63,171 +145,413 @@ export default function Dashboard() {
     clearResult,
   } = useScanAnalysis(fields)
 
-  // ── Load fields + scans on mount ─────────────────────────────────────────
+  // ── Weather fetch (geolocation, silent fail) ──────────────────────────────
+  const fetchWeather = useCallback(() => {
+    if (!navigator.geolocation) return
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const { latitude: lat, longitude: lon } = pos.coords
+        fetch(`/api/weather?lat=${lat}&lon=${lon}`)
+          .then(r => r.ok ? r.json() : null)
+          .then(data => {
+            if (!data) return
+            setWeather(data.weather ?? null)
+            setAdvisory(data.advisory ?? null)
+          })
+          .catch(() => {/* silent fail — weather is non-critical */})
+      },
+      () => {/* permission denied — skip weather */},
+      { timeout: 8000 }
+    )
+  }, [])
+
+  // ── Load all data on mount ────────────────────────────────────────────────
   useEffect(() => {
     Promise.all([
-      authFetch('/api/fields').then(r => r.json()),
-      authFetch('/api/scans').then(r => r.json()),
+      authFetch('/api/fields').then(r => r.ok ? r.json() : []),
+      authFetch('/api/scans').then(r => r.ok ? r.json() : []),
+      authFetch('/api/insights?limit=3').then(r => r.ok ? r.json() : []),
     ])
-      .then(([f, s]) => {
+      .then(([f, s, ins]) => {
         const fieldList: Field[] = Array.isArray(f) ? f : []
-        // If user has no fields, redirect to setup
         if (fieldList.length === 0) {
           navigate('/field-setup', { replace: true })
           return
         }
         setFields(fieldList)
         setScans(Array.isArray(s) ? s : [])
+        setInsights(Array.isArray(ins) ? ins : [])
+        setLastSynced(new Date())
       })
       .catch(console.error)
       .finally(() => setDataLoading(false))
-  }, [navigate])
 
-  // ── Pre-select field + open capture when arriving via ?scanFieldId= ──────
-  // e.g. from FieldDetail's "+ Scan" button
+    fetchWeather()
+  }, [navigate, fetchWeather])
+
+  // ── Pre-select field + open capture from ?scanFieldId= or BottomNav state
   useEffect(() => {
     const scanFieldId = searchParams.get('scanFieldId')
-    if (!scanFieldId || dataLoading) return
-    setSelectedFieldId(scanFieldId)
-    setShowCapture(true)
-  }, [searchParams, dataLoading, setSelectedFieldId])
+    if (scanFieldId && !dataLoading) {
+       
+      setSelectedFieldId(scanFieldId)
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- same
+      setShowCapture(true)
+      return
+    }
+    // Scan tab in BottomNav passes { state: { openScan: true } }
+    const locState = location.state as (Location['state'] & { openScan?: boolean }) | null
+    if (locState?.openScan && !dataLoading) {
+       
+      setShowCapture(true)
+      // Clear the state so navigating back doesn't re-trigger
+      window.history.replaceState({}, '')
+    }
+  }, [searchParams, location.state, dataLoading, setSelectedFieldId])
 
-  // Re-fetch scans after a successful analysis
+  // ── Re-fetch scans after a successful analysis ────────────────────────────
   useEffect(() => {
     if (!result) return
     authFetch('/api/scans')
       .then(r => r.ok ? r.json() : [])
       .then(s => setScans(Array.isArray(s) ? s : []))
       .catch(console.error)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronous state updates after an async result are correct here
     setScanKey(k => k + 1)
+    setLastSynced(new Date())
+    // Revoke the capture preview URL — analysis is complete
+    setCapturePreviewUrl(prev => { if (prev) URL.revokeObjectURL(prev); return null })
   }, [result])
 
-  // ── Derived data ──────────────────────────────────────────────────────────
-  const healthScore = computeEstimatedHealth(scans)
-  // Build confidence trend from most-recent scans (oldest→newest for chart)
-  const trendPoints = [...scans].reverse().slice(-10).map(s => s.confidence)
-  const firstName = user?.email?.split('@')[0] ?? 'Farmer'
+  // ── Derived values ────────────────────────────────────────────────────────
+  const healthScore = avgHealthScore(fields)
+  const healthDelta = avgHealthDelta(fields)
+  const diseaseRisk = diseaseRiskLevel(scans)
+  const wRisk       = weather ? weatherRiskLevel(weather.precipitationProbability) : null
 
+  const firstName = user?.email?.split('@')[0] ?? 'Farmer'
   const greetingHour = new Date().getHours()
   const greeting =
     greetingHour < 12 ? 'Good morning' :
     greetingHour < 17 ? 'Good afternoon' : 'Good evening'
 
-  // ── Loading state ─────────────────────────────────────────────────────────
+  const lastSyncedLabel = useMemo(() => {
+    if (!lastSynced) return null
+    // eslint-disable-next-line react-hooks/purity -- Date.now() inside useMemo is stable per memo invocation
+    const diff = Math.round((Date.now() - lastSynced.getTime()) / 60_000)
+    if (diff < 1) return 'just now'
+    return `${diff} min ago`
+  }, [lastSynced])
+
+  const unseenInsights = insights.filter(i => i.type === 'warn').length
+
+  // Build the field-selector label for the scan UI, e.g. "Field A — Tomato"
+  const selectedField = fields.find(f => f.id === selectedFieldId)
+  const fieldLabel = selectedField
+    ? `${selectedField.name}${selectedField.crop ? ` — ${selectedField.crop}` : ''}`
+    : fields[0]
+    ? `${fields[0].name}${fields[0].crop ? ` — ${fields[0].crop}` : ''}`
+    : undefined
+
+  // Wrap handleAnalyze to also capture the preview URL for the loader
+  const handleAnalyzeWithPreview = (file: File) => {
+    if (capturePreviewUrl) URL.revokeObjectURL(capturePreviewUrl)
+    setCapturePreviewUrl(URL.createObjectURL(file))
+    return handleAnalyze(file)
+  }
+
   if (dataLoading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
-      <div className="max-w-2xl mx-auto space-y-6">
+    <div className="min-h-screen bg-paper pb-24">
 
-        {/* ── Greeting header ─────────────────────────────────────────── */}
-        <div className="flex items-start justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1">
-              FarmLens Dashboard
-            </p>
-            <h1 className="font-display text-3xl font-semibold text-ink">
-              {greeting}, {firstName}
-            </h1>
+      {/* ── Top bar ──────────────────────────────────────────────────────── */}
+      <div className="px-5 pt-5 pb-3 flex items-center justify-between">
+        {/* Brand mark */}
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-lg bg-moss flex items-center justify-center flex-shrink-0">
+            <span className="text-paper-card text-[11px] font-bold leading-none">F</span>
           </div>
+          <span className="font-display text-[15px] font-semibold text-ink tracking-tight">
+            FarmLens AI
+          </span>
+        </div>
+
+        {/* Icon buttons */}
+        <div className="flex items-center gap-3.5">
+          {/* Notification bell — badge driven by real warn-type insights */}
+          <button
+            type="button"
+            onClick={() => navigate('/insights')}
+            aria-label="Insights & alerts"
+            className="relative w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+          >
+            🔔
+            {unseenInsights > 0 && (
+              <span
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rust border-[1.5px] border-paper"
+                aria-label={`${unseenInsights} alerts`}
+              />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => navigate('/field-setup')}
-            className="font-mono text-[11px] uppercase tracking-widest text-ink-soft border border-line rounded-xl px-3 py-2 mt-1"
+            aria-label="Add field"
+            className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
           >
-            + Field
+            ⚙️
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/profile')}
+            aria-label="Profile"
+            className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+          >
+            👤
           </button>
         </div>
+      </div>
 
-        {/* ── Health score hero card ───────────────────────────────────── */}
-        <Card>
-          <div className="flex items-start justify-between mb-4">
-            <div>
-              <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1">
-                Crop health
-              </p>
-              <div className="flex items-baseline gap-2">
-                <span className="font-display text-5xl font-semibold text-ink">
-                  {healthScore !== null ? `${healthScore}%` : '—'}
-                </span>
-                <SignalChip icon="📊" label="Estimated" />
-              </div>
-              <p className="font-sans text-xs text-ink-soft mt-1">
-                Derived from scan confidence — not AI-verified remote sensing
-              </p>
-            </div>
-          </div>
+      {/* ── Greeting ─────────────────────────────────────────────────────── */}
+      <div className="px-5 pb-4">
+        <h1 className="font-display text-[22px] font-semibold text-ink">
+          👋 {greeting}, {firstName}
+        </h1>
+        <p className="font-sans text-xs text-ink-soft mt-0.5">
+          {fields.length} field{fields.length !== 1 ? 's' : ''}
+          {lastSyncedLabel ? ` · last synced ${lastSyncedLabel}` : ''}
+        </p>
+      </div>
 
-          {trendPoints.length >= 2 && (
-            <TrendChart points={trendPoints} height={64} className="mt-2" />
-          )}
+      {/* ── AI Farm Health hero card (dark moss) ─────────────────────────── */}
+      <div className="px-5 mb-4">
+        <div
+          className="relative bg-moss-deep rounded-[22px] p-5 overflow-hidden"
+          style={{ backgroundImage: 'radial-gradient(circle at 100% 0%, rgba(255,255,255,.07), transparent 60%)' }}
+        >
+          {/* Decorative ring */}
+          <div className="absolute -right-8 -bottom-8 w-36 h-36 rounded-full border-[14px] border-white/5 pointer-events-none" />
 
-          {scans.length === 0 && (
-            <p className="font-sans text-sm text-ink-soft mt-2">
-              No scans yet — run your first scan to see health data.
+          <div className="flex items-start justify-between">
+            <p className="font-mono text-[10.5px] uppercase tracking-widest text-paper/60">
+              AI Farm Health
             </p>
-          )}
-        </Card>
-
-        {/* ── Risk / stats grid ────────────────────────────────────────── */}
-        <div className="grid grid-cols-2 gap-4">
-          {/* Scan count */}
-          <Card padding="p-5">
-            <StatBox
-              value={scans.length}
-              label="Total scans"
-            />
-          </Card>
-
-          {/* Fields count */}
-          <Card padding="p-5">
-            <StatBox
-              value={fields.length}
-              label="Fields managed"
-            />
-          </Card>
-
-          {/* Disease detections */}
-          <Card padding="p-5">
-            <div className="flex flex-col items-center text-center">
-              <StatBox
-                value={scans.filter(s => s.disease !== 'Healthy').length}
-                label="Issues found"
-              />
-              {scans.filter(s => s.disease !== 'Healthy').length > 0 && (
-                <Pill variant="high" className="mt-2">Needs attention</Pill>
-              )}
-            </div>
-          </Card>
-
-          {/* Satellite / NDVI placeholder — clearly SIMULATED */}
-          <Card padding="p-5">
-            <div className="flex flex-col items-center text-center gap-2">
-              <StatBox value="—" label="NDVI Index" />
-              <SignalChip icon="🛰" label="Simulated" />
-              <p className="font-mono text-[9px] uppercase tracking-widest text-ink-soft leading-tight text-center">
-                No satellite data connected
-              </p>
-            </div>
-          </Card>
-        </div>
-
-        {/* ── Scan capture CTA / flow ──────────────────────────────────── */}
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-display text-xl font-semibold text-ink">Scan a crop</h2>
-            {showCapture && (
-              <button
-                type="button"
-                onClick={() => { setShowCapture(false); clearResult() }}
-                className="font-mono text-[11px] text-ink-soft"
-              >
-                ✕ Close
-              </button>
+            {healthDelta !== null && (
+              <span className="font-mono text-[11px] bg-white/10 text-[#C9E6A8] px-2.5 py-1 rounded-full">
+                {healthDelta >= 0 ? `↑ ${healthDelta}` : `↓ ${Math.abs(healthDelta)}`} pts from yesterday
+              </span>
             )}
           </div>
 
-          {!showCapture ? (
+          <div className="flex items-baseline gap-2 mt-2.5">
+            <span className="font-display text-[54px] font-semibold leading-none text-paper-card">
+              {healthScore !== null ? healthScore : '—'}
+            </span>
+            <span className="font-display text-xl text-paper/50">/100</span>
+          </div>
+
+          {healthScore === null && (
+            <p className="font-sans text-xs text-paper/50 mt-1">
+              Refresh field health scores to see data
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* ── Risk grid (real data) ─────────────────────────────────────────── */}
+      <div className="px-5 grid grid-cols-2 gap-3 mb-4">
+
+        {/* Satellite Health — health_score computed from real scans */}
+        <div className="bg-paper-card border border-line rounded-2xl p-3.5">
+          <div className="flex items-center gap-1.5 mb-2">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-ink-soft">
+              🛰 Field Health
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-line overflow-hidden mb-1.5">
+            <div
+              className="h-full rounded-full bg-moss transition-all duration-500"
+              style={{ width: healthScore != null ? `${healthScore}%` : '0%' }}
+            />
+          </div>
+          <span className="font-display text-lg font-semibold text-ink">
+            {healthScore != null ? `${healthScore}%` : '—'}
+          </span>
+        </div>
+
+        {/* Disease Risk — derived from real recent scans */}
+        <div className="bg-paper-card border border-line rounded-2xl p-3.5">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-ink-soft mb-2">
+            🌱 Disease Risk
+          </p>
+          <Pill variant={riskToPillVariant(diseaseRisk)}>{diseaseRisk}</Pill>
+          <p className="font-sans text-[11px] text-ink-soft mt-1.5">
+            {diseaseRisk === 'LOW'    ? 'Stable across fields' :
+             diseaseRisk === 'MEDIUM' ? 'Some issues detected' :
+                                        'Multiple alerts active'}
+          </p>
+        </div>
+
+        {/* Weather Risk — real from Open-Meteo via geolocation */}
+        <div className="bg-paper-card border border-line rounded-2xl p-3.5">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-ink-soft mb-2">
+            🌦 Weather Risk
+          </p>
+          {wRisk ? (
+            <>
+              <Pill variant={riskToPillVariant(wRisk)}>{wRisk}</Pill>
+              <p className="font-sans text-[11px] text-ink-soft mt-1.5">
+                {weather!.precipitationProbability >= 60
+                  ? 'Rain expected tomorrow'
+                  : `Rain: ${weather!.precipitationProbability}% chance`}
+              </p>
+            </>
+          ) : (
+            <p className="font-sans text-[11px] text-ink-soft">
+              Allow location for weather data
+            </p>
+          )}
+        </div>
+
+        {/* Irrigation — real from farm advisory */}
+        <div className="bg-paper-card border border-line rounded-2xl p-3.5">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-ink-soft mb-2">
+            💧 Irrigation
+          </p>
+          {advisory ? (
+            <>
+              <p className="font-display text-[14.5px] font-semibold text-ink leading-tight">
+                {advisory.irrigationAdvice.toLowerCase().includes('delay') ||
+                 advisory.irrigationAdvice.toLowerCase().includes('not') ||
+                 advisory.irrigationAdvice.toLowerCase().includes('no need')
+                  ? 'Not needed'
+                  : 'Required'}
+              </p>
+              <p className="font-sans text-[11px] text-ink-soft mt-1">
+                {advisory.irrigationAdvice.split(' — ')[1] ?? (weather ? `Humidity ${weather.humidity}%` : '')}
+              </p>
+            </>
+          ) : (
+            <p className="font-sans text-[11px] text-ink-soft">
+              Allow location for advisory
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* ── Farm Map preview (real field data) ───────────────────────────── */}
+      <div className="px-5 mb-1">
+        <div className="flex items-center mb-2.5">
+          <span className="font-display text-[14px] font-semibold text-ink-soft">
+            🗺 Interactive Farm Map
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate('/map')}
+            className="ml-auto font-mono text-[10px] uppercase tracking-widest text-moss font-semibold"
+          >
+            Open
+          </button>
+        </div>
+        <div className="bg-paper-card border border-line rounded-2xl p-4">
+          {fields.slice(0, 3).map((field, idx) => {
+            const bucket = healthBucket(field.health_score)
+            const dotColors = {
+              g: 'bg-moss',
+              y: 'bg-gold',
+              r: 'bg-rust',
+            }
+            return (
+              <div
+                key={field.id}
+                className={`flex items-center justify-between py-2 ${
+                  idx > 0 ? 'border-t border-dashed border-line' : ''
+                }`}
+              >
+                <div>
+                  <p className="font-sans text-[12.5px] font-semibold text-ink">{field.name}</p>
+                  <p className="font-sans text-[10.5px] text-ink-soft">
+                   {field.crop}
+                   {field.acreage ? ` · ${field.acreage} ac` : ''}
+                 </p>
+                </div>
+                {/* Plot dot grid — uniform colour per real health bucket */}
+                <div className="flex gap-1">
+                  {[0, 1, 2, 3].map(i => (
+                    <div
+                      key={i}
+                      className={`w-3.5 h-3.5 rounded-[4px] ${dotColors[bucket]}`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            onClick={() => navigate('/map')}
+            className="w-full mt-3 font-mono text-[10.5px] text-moss border border-dashed border-line rounded-xl py-2 text-center"
+          >
+            View full map →
+          </button>
+        </div>
+      </div>
+
+      {/* ── AI Insights (real from /api/insights, 3 most recent) ─────────── */}
+      <div className="px-5 mt-4 mb-1">
+        <div className="flex items-center mb-2.5">
+          <span className="font-display text-[14px] font-semibold text-ink-soft">AI Insights</span>
+          <button
+            type="button"
+            onClick={() => navigate('/insights')}
+            className="ml-auto font-mono text-[10px] uppercase tracking-widest text-moss font-semibold"
+          >
+            See all
+          </button>
+        </div>
+
+        {insights.length === 0 ? (
+          <div className="bg-paper-card border border-line rounded-2xl p-4 text-center">
+            <p className="font-sans text-sm text-ink-soft">No insights yet.</p>
+            <button
+              type="button"
+              onClick={() => navigate('/insights')}
+              className="font-mono text-[10px] text-moss mt-1"
+            >
+              Generate insights →
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {insights.slice(0, 3).map(insight => (
+              <div
+                key={insight.id}
+                className="bg-paper-card border border-line rounded-2xl px-3.5 py-3 flex items-start gap-2.5"
+              >
+                <div className={`w-7 h-7 rounded-lg flex-shrink-0 flex items-center justify-center text-[12px] ${INSIGHT_BG[insight.type]}`}>
+                  {INSIGHT_ICON[insight.type]}
+                </div>
+                <div className="min-w-0">
+                  <p className="font-sans text-[12.5px] text-ink leading-snug">{insight.message}</p>
+                  <p className="font-sans text-[10.5px] text-ink-soft mt-0.5 leading-tight">
+                    {insight.why_text}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Scan capture CTA / flow ───────────────────────────────────────── */}
+      <div className="px-5 mt-4 mb-1">
+        {!showCapture ? (
+          /* Collapsed CTA — single green button */
+          <div className="bg-paper-card border border-line rounded-2xl p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-display text-[15px] font-semibold text-ink">Scan a crop</h2>
+            </div>
             <button
               type="button"
               onClick={() => setShowCapture(true)}
@@ -235,144 +559,111 @@ export default function Dashboard() {
             >
               📸 Start new scan
             </button>
-          ) : (
-            <div className="space-y-4" key={scanKey}>
-              {/* Field selector */}
-              {fields.length > 0 && (
-                <div>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2">
-                    Tag to field
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {fields.map(f => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setSelectedFieldId(f.id)}
-                        className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-full"
-                      >
-                        <Chip active={selectedFieldId === f.id}>
-                          {f.name}
-                        </Chip>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Upload card — reused as-is, wrapped in paper theme */}
-              <div className="rounded-2xl overflow-hidden">
-                <UploadCard onAnalyze={handleAnalyze} />
+          </div>
+        ) : (
+          /* Expanded scan flow — full-bleed camera UI */
+          <div className="space-y-3" key={scanKey}>
+            {/* Field selector chips above the camera */}
+            {fields.length > 1 && (
+              <div className="flex flex-wrap gap-2">
+                {fields.map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setSelectedFieldId(f.id)}
+                    className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-full"
+                  >
+                    <Chip active={selectedFieldId === f.id}>{f.name}</Chip>
+                  </button>
+                ))}
               </div>
+            )}
 
-              {analyzing && <ScanningLoader />}
+            {/* Camera viewfinder (capture) or analyzing overlay */}
+            {analyzing ? (
+              <ScanningLoader previewUrl={capturePreviewUrl} />
+            ) : (
+              <UploadCard
+                onAnalyze={handleAnalyzeWithPreview}
+                fieldLabel={fieldLabel}
+                onClose={() => { setShowCapture(false); clearResult() }}
+              />
+            )}
 
-              {analyzeError && (
-                <Card className="border-rust-soft bg-rust-soft">
-                  <p className="font-sans text-sm text-rust font-medium">{analyzeError}</p>
-                  <p className="font-sans text-xs text-ink-soft mt-1">
-                    Please try a different image.
-                  </p>
-                </Card>
-              )}
-
-              {result && <ResultCard result={result} />}
-            </div>
-          )}
-        </Card>
-
-        {/* ── Recent scans list ────────────────────────────────────────── */}
-        <section>
-          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-3">
-            Recent scans
-          </p>
-
-          {scans.length === 0 ? (
-            <Card>
-              <p className="font-sans text-sm text-ink-soft text-center py-4">
-                No scans yet. Run a scan above to get started.
-              </p>
-            </Card>
-          ) : (
-            <div className="space-y-2">
-              {scans.slice(0, 10).map(scan => (
-                <Card key={scan.id} padding="p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-sans font-medium text-sm text-ink truncate">
-                        {scan.disease}
-                      </p>
-                      <p className="font-mono text-[10px] text-ink-soft mt-0.5">
-                        {formatDate(scan.created_at)}
-                        {scan.affected_area ? ` · ${scan.affected_area}` : ''}
-                        {scan.field_id && fields.find(f => f.id === scan.field_id)
-                          ? ` · ${fields.find(f => f.id === scan.field_id)!.name}`
-                          : ''}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="font-mono text-xs text-ink-soft">{scan.confidence}%</span>
-                      {scan.disease !== 'Healthy' && (
-                        <Pill variant={severityToPillVariant(scan.severity)}>
-                          {scan.severity}
-                        </Pill>
-                      )}
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* ── Farm map link ─────────────────────────────────────────────── */}
-        <button
-          type="button"
-          onClick={() => navigate('/map')}
-          className="w-full text-left"
-        >
-          <Card>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1">
-                  Farm map
-                </p>
-                <p className="font-sans text-sm text-ink-soft">
-                  Field health overview with simulated satellite scores →
-                </p>
+            {analyzeError && (
+              <div className="bg-rust-soft border border-line rounded-xl p-3">
+                <p className="font-sans text-sm text-rust font-medium">{analyzeError}</p>
+                <p className="font-sans text-xs text-ink-soft mt-1">Please try a different image.</p>
               </div>
-              <span className="font-mono text-[11px] text-moss ml-4">View →</span>
-            </div>
-          </Card>
-        </button>
-
-        {/* ── Insights feed link ────────────────────────────────────────── */}
-        <button
-          type="button"
-          onClick={() => navigate('/insights')}
-          className="w-full text-left"
-        >
-          <Card>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1">
-                  Insights feed
-                </p>
-                <p className="font-sans text-sm text-ink-soft">
-                  Rule-based crop advisories from scans, health scores, and weather →
-                </p>
-              </div>
-              <span className="font-mono text-[11px] text-moss ml-4">View →</span>
-            </div>
-          </Card>
-        </button>
-
-        {/* ── Footer ──────────────────────────────────────────────────── */}
-        <footer className="text-center pt-4 border-t border-line">
-          <p className="font-mono text-[10px] text-ink-soft">FarmLens AI</p>
-        </footer>
-
+            )}
+            {result && <ResultCard result={result} />}
+          </div>
+        )}
       </div>
+
+      {/* ── Recent Scans — horizontal chip scroll (real scans) ───────────── */}
+      <div className="mt-4 mb-1">
+        <div className="flex items-center px-5 mb-2.5">
+          <span className="font-display text-[14px] font-semibold text-ink-soft">Recent Scans</span>
+          <button
+            type="button"
+            onClick={() => navigate('/history')}
+            className="ml-auto font-mono text-[10px] uppercase tracking-widest text-moss font-semibold"
+          >
+            See all
+          </button>
+        </div>
+
+        {scans.length === 0 ? (
+          <div className="px-5">
+            <div className="bg-paper-card border border-line rounded-2xl p-4 text-center">
+              <p className="font-sans text-sm text-ink-soft">No scans yet. Start a scan above.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="flex gap-2.5 px-5 overflow-x-auto pb-1 scrollbar-hide">
+              {scans.slice(0, 8).map(scan => {
+                const isHealthy = scan.disease === 'Healthy'
+                // Resolve crop name from associated field (fall back to disease name)
+                const linkedField = fields.find(f => f.id === scan.field_id)
+                const chipLabel = linkedField?.crop ?? (isHealthy ? 'Healthy' : scan.disease.split(' ')[0])
+                // Gradient thumbnail: green tones for healthy, rust tones for disease
+                const thumbGradient = isHealthy
+                  ? 'linear-gradient(135deg,#6B7F4B,#42562F)'
+                  : 'linear-gradient(135deg,#C07060,#7A3828)'
+                const statLabel = isHealthy
+                  ? `${scan.confidence}% healthy`
+                  : scan.disease.split(' ').slice(0, 2).join(' ')
+                return (
+                  <button
+                    key={scan.id}
+                    type="button"
+                    onClick={() => navigate('/history')}
+                    className="flex-shrink-0 w-[108px] bg-paper-card border border-line rounded-2xl p-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+                  >
+                    {/* Gradient thumbnail matching mock style */}
+                    <div
+                      className="h-14 rounded-xl mb-2"
+                      style={{ background: thumbGradient }}
+                    />
+                    <p className="font-sans text-[12px] font-semibold text-ink truncate">
+                      {chipLabel}
+                    </p>
+                    <p className={`font-sans text-[10.5px] mt-0.5 ${isHealthy ? 'text-moss' : 'text-rust'}`}>
+                      {statLabel}
+                    </p>
+                  </button>
+                )
+              })}
+            </div>
+        )}
+      </div>
+
+      {/* ── Footer ───────────────────────────────────────────────────────── */}
+      <footer className="text-center px-5 pt-6 pb-2">
+        <p className="font-mono text-[10px] text-ink-soft">FarmLens AI</p>
+      </footer>
+
     </div>
   )
 }

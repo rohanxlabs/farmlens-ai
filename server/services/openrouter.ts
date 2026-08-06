@@ -1,17 +1,59 @@
-import axios, { AxiosError } from 'axios';
-import { DiseaseAnalysisSchema, DiseaseAnalysis } from '../schemas/diseaseAnalysis';
+import axios from 'axios';
+import type { AxiosError } from 'axios';
+import type { DiseaseAnalysis } from '../schemas/diseaseAnalysis';
+import { DiseaseAnalysisSchema } from '../schemas/diseaseAnalysis';
 import { DISEASE_ANALYSIS_PROMPT, DISEASE_ANALYSIS_PROMPT_VERSION } from '../prompts/diseaseAnalysis';
 import { logAiCall } from './aiCallLogger';
+import { hashImageBuffer, getCachedResult, setCachedResult } from './scanCache';
 
 // Re-export the type so callers that imported it from here continue to work
 export type { DiseaseAnalysis };
 
-// Free vision models tried in order — first available wins
+// Shape of error body returned by OpenRouter's API
+interface OpenRouterErrorBody {
+  error?: { message?: string; code?: number }
+}
+
+// ── Model priority list ───────────────────────────────────────────────────────
+//
+// Order: paid (if configured) → free fallbacks.
+//
+// Set OPENROUTER_PAID_MODEL in .env to a model that has an SLA, e.g.:
+//   google/gemini-2.0-flash-001   (fast, cheap, good vision)
+//   anthropic/claude-3-haiku      (reliable, moderate cost)
+//   openai/gpt-4o-mini            (strong vision, low cost)
+//
+// When set, the paid model runs first; free models are used only if it fails.
+// When unset, only free models are attempted (original behaviour).
+//
+// The legacy OPENROUTER_VISION_MODEL env var is preserved as an alias for
+// OPENROUTER_PAID_MODEL so existing deployments don't break.
+
 const FREE_VISION_MODELS = [
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-nano-12b-v2-vl:free',
 ];
+
+function buildModelList(): string[] {
+  // Paid model takes precedence (check both the new and legacy env var names)
+  const paid = process.env.OPENROUTER_PAID_MODEL || process.env.OPENROUTER_VISION_MODEL;
+  const paidIsFreeTier = paid?.endsWith(':free') ?? true;
+
+  if (paid && !paidIsFreeTier) {
+    // Put the paid model first, then append free fallbacks (deduplicated)
+    return [paid, ...FREE_VISION_MODELS];
+  }
+
+  if (paid && paidIsFreeTier) {
+    // Legacy behaviour: user explicitly chose a free model as primary
+    return [paid, ...FREE_VISION_MODELS.filter(m => m !== paid)];
+  }
+
+  return FREE_VISION_MODELS;
+}
+
+// ── Core OpenRouter call ──────────────────────────────────────────────────────
 
 async function callOpenRouter(
   apiKey: string,
@@ -48,7 +90,7 @@ async function callOpenRouter(
     aiResponse = response.data.choices[0]?.message?.content || '';
   } catch (err) {
     const latencyMs = Date.now() - t0;
-    const message = (err as AxiosError<any>).response?.data?.error?.message ?? (err as Error).message;
+    const message = (err as AxiosError<OpenRouterErrorBody>).response?.data?.error?.message ?? (err as Error).message;
     logAiCall({
       userId,
       callType: 'vision_analysis',
@@ -141,7 +183,7 @@ async function callOpenRouter(
     repairResponse = repairResult.data.choices[0]?.message?.content || '';
   } catch (err) {
     const latencyMs = Date.now() - t1;
-    const message = (err as AxiosError<any>).response?.data?.error?.message ?? (err as Error).message;
+    const message = (err as AxiosError<OpenRouterErrorBody>).response?.data?.error?.message ?? (err as Error).message;
     logAiCall({
       userId,
       callType: 'vision_analysis',
@@ -200,6 +242,8 @@ async function callOpenRouter(
   throw new Error(`Schema validation failed after repair attempt: ${repairZodSummary}`);
 }
 
+// ── Public entry point ────────────────────────────────────────────────────────
+
 export async function analyzeImage(
   imageBuffer: Buffer,
   mimeType: string,
@@ -211,15 +255,20 @@ export async function analyzeImage(
     throw new Error('OPENROUTER_API_KEY not configured in environment variables');
   }
 
+  // ── Cache check ──────────────────────────────────────────────────────────
+  // Hash is computed on the already-processed buffer (sharp-normalised JPEG)
+  // so visually identical images uploaded in different source formats still hit.
+  const imageHash = hashImageBuffer(imageBuffer);
+  const cached = getCachedResult(imageHash);
+  if (cached) {
+    console.log(`✅ Cache hit for image hash ${imageHash.slice(0, 12)}… — skipping AI call`);
+    return cached;
+  }
+
   const base64Image = imageBuffer.toString('base64');
   const dataUrl = `data:${mimeType};base64,${base64Image}`;
 
-  // Use env override as first choice, then fall through the free model list
-  const primaryModel = process.env.OPENROUTER_VISION_MODEL;
-  const modelsToTry = primaryModel
-    ? [primaryModel, ...FREE_VISION_MODELS.filter(m => m !== primaryModel)]
-    : FREE_VISION_MODELS;
-
+  const modelsToTry = buildModelList();
   let lastError: Error = new Error('No models available');
 
   for (const model of modelsToTry) {
@@ -228,10 +277,13 @@ export async function analyzeImage(
       if (model !== modelsToTry[0]) {
         console.log(`✅ Image analysis succeeded with fallback model: ${model}`);
       }
+      // Store in cache before returning
+      setCachedResult(imageHash, result);
       return result;
-    } catch (err: any) {
-      const status: number | undefined = (err as AxiosError<any>).response?.data?.error?.code;
-      const message: string = (err as AxiosError<any>).response?.data?.error?.message ?? err.message;
+    } catch (err) {
+      const axiosErr = err as AxiosError<OpenRouterErrorBody>;
+      const status: number | undefined = axiosErr.response?.data?.error?.code;
+      const message: string = axiosErr.response?.data?.error?.message ?? (err instanceof Error ? err.message : String(err));
       console.warn(`OpenRouter model "${model}" failed (${status ?? 'unknown'}): ${message}`);
 
       // Only fall through to next model on rate-limit (429) or not-found (404/400)
@@ -241,8 +293,8 @@ export async function analyzeImage(
       }
 
       // Any other error (auth, bad request, parse failure) — surface immediately
-      console.error('OpenRouter API error:', (err as AxiosError).response?.data ?? err.message);
-      throw new Error('Failed to analyze image with AI');
+      console.error('OpenRouter API error:', axiosErr.response?.data ?? message);
+      throw new Error('Failed to analyze image with AI', { cause: err });
     }
   }
 

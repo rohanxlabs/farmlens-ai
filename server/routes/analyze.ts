@@ -3,15 +3,30 @@ import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import sharp from 'sharp';
 import { analyzeImage } from '../services/groq';
-import { saveScan } from '../db.js';
-import { requireAuth, AuthedRequest } from '../middleware/auth.js';
+import { saveScan } from '../db';
+import { refreshHealthScore } from '../services/fieldRepository';
+import type { AuthedRequest } from '../middleware/auth';
+import { requireAuth } from '../middleware/auth';
 
-// 10 scan requests per IP per 15 minutes
+// 10 scan requests per IP per 15 minutes (unauthenticated layer)
 const analyzeRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  message: { error: 'Too many scan requests — please wait before trying again.' }
+});
+
+// 10 scan requests per authenticated user per 15 minutes (authenticated layer)
+// Uses user ID from the verified JWT so NAT/shared-IP scenarios don't block others.
+const analyzeUserRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req as AuthedRequest).user?.id ?? req.ip ?? 'unknown',
+  // User ID is not an IP address — disable the IPv6 IP-based validation warning
+  validate: { xForwardedForHeader: false, keyGeneratorIpFallback: false },
   message: { error: 'Too many scan requests — please wait before trying again.' }
 });
 
@@ -35,7 +50,7 @@ const upload = multer({
 });
 
 // POST /api/analyze — requires authentication
-router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (req: AuthedRequest, res) => {
+router.post('/', analyzeRateLimit, requireAuth, analyzeUserRateLimit, upload.single('image'), async (req: AuthedRequest, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No image file provided' });
@@ -63,19 +78,26 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
     try {
       await saveScan(req.user!.id, result, fieldId);
       console.log('✅ Scan saved to database');
+      // Auto-refresh field health score from real scan data after every scan
+      if (fieldId) {
+        refreshHealthScore(req.user!.id, fieldId).catch(e =>
+          console.error('Failed to refresh health score after scan:', e)
+        );
+      }
     } catch (err) {
       console.error('Failed to save scan:', err);
     }
 
     res.json(result);
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const err = error as { message?: string; rateLimited?: boolean }
     // Handle Multer file type rejection
-    if (error.message === 'INVALID_MIME_TYPE') {
+    if (err.message === 'INVALID_MIME_TYPE') {
       return res.status(400).json({ error: 'Only JPEG, PNG, WebP, or GIF images are accepted' });
     }
     // All free vision models were rate-limited
-    if (error.rateLimited) {
-      return res.status(503).json({ error: error.message });
+    if (err.rateLimited) {
+      return res.status(503).json({ error: err.message });
     }
     console.error('Error analyzing image:', error);
     res.status(500).json({ error: 'Failed to analyze image' });
@@ -85,7 +107,7 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
 // Catch multer/busboy parse errors (e.g. missing multipart boundary, file too large)
 // These are thrown synchronously by multer middleware before the route handler runs
 // and bypass the try/catch inside the handler, so they need a dedicated error middleware.
-router.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+router.use((err: { code?: string; message?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ error: 'File too large — maximum 10 MB allowed' });
   }

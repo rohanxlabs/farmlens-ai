@@ -25,11 +25,11 @@ function severityToPillVariant(severity: AnalysisResult['severity']): 'low' | 'm
 }
 
 export default function ResultCard({ result }: ResultCardProps) {
-  const [mounted, setMounted] = useState(false);
+  // mounted is set synchronously once the component first renders — no effect needed
+  const [mounted] = useState(true);
   const [confidenceWidth, setConfidenceWidth] = useState(0);
 
   useEffect(() => {
-    setMounted(true);
     const timer = setTimeout(() => setConfidenceWidth(result.confidence), 400);
     return () => clearTimeout(timer);
   }, [result.confidence]);

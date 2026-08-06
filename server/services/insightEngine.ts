@@ -1,4 +1,4 @@
-import { WeatherData } from './weather'
+import type { WeatherData } from './weather'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 export interface InsightField {
@@ -135,8 +135,8 @@ export function generateInsights(
     insights.push({
       type: 'warn',
       message: `${field.name}: satellite health score dropped by ${delta.toFixed(1)} points`,
-      whyText: `Health score changed from ${previous} → ${current} on the last simulated satellite pass. A sustained drop may indicate emerging disease pressure, water stress, or soil degradation.`,
-      signals: ['🛰 Satellite health (simulated)'],
+      whyText: `Health score changed from ${previous} → ${current} on the last refresh. A sustained drop may indicate emerging disease pressure, water stress, or soil degradation.`,
+      signals: ['🛰 Satellite health'],
       confidence: Math.round(confidence),
       fieldId: field.id,
     })

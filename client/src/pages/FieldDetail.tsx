@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Card, StatBox, Pill, SignalChip, TrendChart, PageLoader } from '../components/ui'
+import { Card, StatBox, Pill, TrendChart, PageLoader } from '../components/ui'
 import { authFetch } from '../lib/api'
 import { formatDate, severityToPillVariant } from '../lib/scanUtils'
 
@@ -139,16 +139,18 @@ export default function FieldDetail() {
         <Card>
           <div className="flex items-center justify-between mb-3">
             <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">
-              Estimated health trend
+              Scan confidence trend
             </p>
-            <SignalChip icon="📊" label="Estimated" />
+            <span className="font-mono text-[9px] text-ink-soft bg-paper border border-line rounded-full px-2 py-0.5">
+              {scans.length} scan{scans.length !== 1 ? 's' : ''}
+            </span>
           </div>
 
           {trendPoints.length >= 2 ? (
             <>
-              <TrendChart points={trendPoints} simulated height={72} />
+              <TrendChart points={trendPoints} height={72} />
               <p className="font-sans text-xs text-ink-soft mt-2">
-                Derived from scan confidence scores — not a continuous health metric.
+                AI confidence score per scan, oldest → newest. Health scores are computed from this scan history — not satellite imagery.
               </p>
             </>
           ) : (

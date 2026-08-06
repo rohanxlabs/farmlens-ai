@@ -1,4 +1,4 @@
-import { WeatherData } from './weather'
+import type { WeatherData } from './weather'
 
 export interface FarmAdvisory {
   sprayAdvice: string

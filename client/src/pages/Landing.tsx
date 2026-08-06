@@ -9,6 +9,7 @@ export default function Landing() {
 
   useEffect(() => {
     if (location.state?.authRequired) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: opens modal on redirect
       setAuthModalOpen(true)
       navigate(location.pathname, { replace: true, state: {} })
     }

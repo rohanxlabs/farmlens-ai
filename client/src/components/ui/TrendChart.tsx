@@ -31,6 +31,9 @@ export default function TrendChart({
   height = 80,
   className = '',
 }: TrendChartProps) {
+  // useId must be called unconditionally before any early return (Rules of Hooks)
+  const gradientId = useId().replace(/:/g, '')
+
   if (points.length < 2) return null
 
   const allValues = [
@@ -51,8 +54,6 @@ export default function TrendChart({
   const firstX = 0
   const bottomY = height - pad
   const fillPath = `${primaryPath} ${lastX},${bottomY} ${firstX},${bottomY}`
-
-  const gradientId = useId().replace(/:/g, '')
 
   return (
     <div className={`relative ${className}`} style={{ height }}>

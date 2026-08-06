@@ -12,5 +12,11 @@ const cleanUrl = rawUrl
 
 export const pool = new Pool({
   connectionString: cleanUrl || undefined,
-  ssl: cleanUrl ? { rejectUnauthorized: false } : undefined
+  ssl: cleanUrl ? { rejectUnauthorized: false } : undefined,
+  // Prevent exhausting the Neon serverless connection limit (default is unlimited)
+  max: 10,
+  // How long (ms) to wait for a free connection before throwing
+  connectionTimeoutMillis: 10_000,
+  // How long (ms) an idle connection is kept before being closed
+  idleTimeoutMillis: 30_000,
 })

@@ -1,5 +1,6 @@
 import { Router } from 'express'
-import { requireAuth, AuthedRequest } from '../middleware/auth'
+import type { AuthedRequest } from '../middleware/auth';
+import { requireAuth } from '../middleware/auth'
 import { getFields } from '../services/fieldRepository'
 import { getScans } from '../db'
 import { fetchWeather } from '../services/weather'

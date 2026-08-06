@@ -11,6 +11,20 @@ export async function initDB() {
     )
   `)
 
+  // ── Step 1b: add email_verified column to users if missing ─────────────────
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'users' AND column_name = 'email_verified'
+      ) THEN
+        ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+      END IF;
+    END
+    $$
+  `)
+
   // ── Step 2: ensure scans table exists (without FK — safe for fresh DBs) ────
   await pool.query(`
     CREATE TABLE IF NOT EXISTS scans (
@@ -185,6 +199,55 @@ export async function initDB() {
       error_message TEXT,
       created_at TIMESTAMPTZ DEFAULT NOW()
     )
+  `)
+
+  // ── Step 15: ensure refresh_tokens table exists ────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS refresh_tokens (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `)
+
+  // ── Step 16: ensure auth_tokens table exists (email verification + reset) ──
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `)
+
+  // ── Step 17: index for fast refresh token lookups ──────────────────────────
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash
+    ON refresh_tokens (token_hash)
+  `)
+
+  // ── Step 18: index for fast auth token lookups ─────────────────────────────
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_auth_tokens_token_hash
+    ON auth_tokens (token_hash)
+  `)
+
+  // ── Step 19: performance indexes on frequently queried foreign keys ─────────
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_scans_user_id_created
+    ON scans (user_id, created_at DESC)
+  `)
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_scans_field_id_created
+    ON scans (field_id, created_at DESC)
+  `)
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_insights_user_id_created
+    ON insights (user_id, created_at DESC)
   `)
 
   console.log('✅ Database initialized')

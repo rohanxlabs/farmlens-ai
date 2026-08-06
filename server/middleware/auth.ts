@@ -1,5 +1,6 @@
-import { Request, Response, NextFunction } from 'express'
-import { verifySessionToken, SessionPayload } from '../services/sessionToken'
+import type { Request, Response, NextFunction } from 'express'
+import type { SessionPayload } from '../services/sessionToken';
+import { verifySessionToken } from '../services/sessionToken'
 
 export interface AuthedRequest extends Request {
   user?: SessionPayload

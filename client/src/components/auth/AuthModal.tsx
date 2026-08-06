@@ -7,25 +7,29 @@ interface AuthModalProps {
   onSuccess?: () => void
 }
 
-export default function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
-  const [isSignUp, setIsSignUp] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+type View = 'login' | 'signup' | 'forgot' | 'forgot_sent' | 'verify_notice'
 
-  const { signInWithEmail, signUpWithEmail } = useAuth()
+export default function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
+  const [view,     setView]     = useState<View>('login')
+  const [email,    setEmail]    = useState('')
+  const [password, setPassword] = useState('')
+  const [error,    setError]    = useState<string | null>(null)
+  const [loading,  setLoading]  = useState(false)
+
+  const { signInWithEmail, signUpWithEmail, forgotPassword, resendVerification } = useAuth()
 
   if (!isOpen) return null
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const reset = (v: View) => { setView(v); setError(null) }
+
+  const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
     setLoading(true)
-
     try {
-      if (isSignUp) {
-        await signUpWithEmail(email, password)
+      if (view === 'signup') {
+        const { needsConfirmation } = await signUpWithEmail(email, password)
+        if (needsConfirmation) { setView('verify_notice'); return }
       } else {
         await signInWithEmail(email, password)
       }
@@ -38,149 +42,211 @@ export default function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps
     }
   }
 
-  const resetForm = () => {
-    setEmail('')
-    setPassword('')
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault()
     setError(null)
-    setIsSignUp(false)
+    setLoading(true)
+    try {
+      await forgotPassword(email)
+      setView('forgot_sent')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleResend = async () => {
+    setLoading(true)
+    try {
+      await resendVerification()
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
     <div
       onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.7)',
-        backdropFilter: 'blur(8px)',
-        WebkitBackdropFilter: 'blur(8px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 100,
-        padding: '16px'
-      }}
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center"
+      style={{ background: 'rgba(44,42,31,.55)', backdropFilter: 'blur(6px)' }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: '#0A0F0A',
-          border: '1px solid rgba(74,222,128,0.15)',
-          borderRadius: '20px',
-          padding: '32px',
-          width: '100%',
-          maxWidth: '400px',
-          boxShadow: '0 32px 64px rgba(0,0,0,0.5), 0 0 80px rgba(74,222,128,0.06)',
-          position: 'relative'
-        }}
+        onClick={e => e.stopPropagation()}
+        className="relative w-full sm:max-w-sm bg-paper rounded-t-[32px] sm:rounded-[28px] overflow-hidden"
+        style={{ boxShadow: '0 -20px 60px rgba(0,0,0,.25)' }}
       >
-        <button
-          onClick={() => { onClose(); resetForm() }}
+        {/* Green gradient hero strip */}
+        <div
+          className="h-40 flex items-end justify-center pb-5"
           style={{
-            position: 'absolute',
-            top: '12px',
-            right: '16px',
-            background: 'transparent',
-            border: 'none',
-            color: 'rgba(240,253,244,0.4)',
-            fontSize: '20px',
-            cursor: 'pointer',
-            lineHeight: 1
+            background: 'linear-gradient(180deg, rgba(46,62,40,0) 30%, #F1EDE3 100%), radial-gradient(ellipse at 40% 30%, #6B8A4F, #2E3E28 70%)',
           }}
         >
-          ×
-        </button>
-
-        <h2 style={{ color: '#F0FDF4', fontSize: '22px', fontWeight: 700, marginBottom: '6px' }}>
-          {isSignUp ? 'Create account' : 'Welcome back'}
-        </h2>
-        <p style={{ color: 'rgba(240,253,244,0.5)', fontSize: '13px', marginBottom: '24px' }}>
-          {isSignUp ? 'Sign up to save your scans and history' : 'Sign in to continue to FarmLens AI'}
-        </p>
-
-        {error && (
-          <div
-            style={{
-              background: 'rgba(239,68,68,0.1)',
-              border: '1px solid rgba(239,68,68,0.2)',
-              borderRadius: '10px',
-              padding: '10px 14px',
-              marginBottom: '16px',
-              color: '#EF4444',
-              fontSize: '13px'
-            }}
-          >
-            {error}
+          <div className="w-12 h-12 rounded-2xl bg-moss flex items-center justify-center shadow-lg">
+            <span className="font-display text-xl font-semibold text-paper-card">F</span>
           </div>
-        )}
+        </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{
-              background: 'rgba(255,255,255,0.05)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: '10px',
-              padding: '10px 14px',
-              color: '#F0FDF4',
-              fontSize: '14px',
-              outline: 'none'
-            }}
-          />
-          <input
-            type="password"
-            placeholder="Password (6+ chars)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength={6}
-            style={{
-              background: 'rgba(255,255,255,0.05)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: '10px',
-              padding: '10px 14px',
-              color: '#F0FDF4',
-              fontSize: '14px',
-              outline: 'none'
-            }}
-          />
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              background: 'rgba(74,222,128,0.2)',
-              border: '1px solid rgba(74,222,128,0.4)',
-              borderRadius: '10px',
-              padding: '10px',
-              color: '#4ADE80',
-              fontSize: '14px',
-              fontWeight: 600,
-              cursor: 'pointer',
-              marginTop: '4px'
-            }}
-          >
-            {loading ? 'Please wait...' : isSignUp ? 'Create account' : 'Sign in'}
-          </button>
-        </form>
+        <div className="px-7 pb-8 pt-1 text-center">
+          <h2 className="font-display text-[22px] font-semibold text-ink mb-1">FarmLens AI</h2>
 
-        <button
-          onClick={() => { setIsSignUp(!isSignUp); setError(null) }}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: 'rgba(240,253,244,0.5)',
-            fontSize: '13px',
-            cursor: 'pointer',
-            marginTop: '12px',
-            width: '100%'
-          }}
-        >
-          {isSignUp ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}
-        </button>
+          {/* ── Login / Signup ─────────────────────────────────────────── */}
+          {(view === 'login' || view === 'signup') && (
+            <>
+              <p className="font-sans text-[12.5px] text-ink-soft mb-6">
+                {view === 'signup' ? 'Create your account to get started' : "Know your crop's health before it shows"}
+              </p>
+
+              {error && (
+                <div className="bg-rust-soft border border-line rounded-xl px-4 py-2.5 mb-4 text-left">
+                  <p className="font-sans text-sm text-rust">{error}</p>
+                </div>
+              )}
+
+              <form onSubmit={handleAuth} className="space-y-2.5 text-left">
+                <input
+                  type="email"
+                  placeholder="your@email.com"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  required
+                  className="w-full bg-paper-card border border-line rounded-xl px-4 py-3 font-sans text-[13px] text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
+                />
+                <input
+                  type="password"
+                  placeholder="Password (6+ characters)"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  required
+                  minLength={6}
+                  className="w-full bg-paper-card border border-line rounded-xl px-4 py-3 font-sans text-[13px] text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-moss text-paper-card font-sans font-semibold text-[13.5px] py-3.5 rounded-xl mt-2 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                >
+                  {loading ? 'Please wait…' : view === 'signup' ? 'Create account' : 'Log in'}
+                </button>
+              </form>
+
+              {view === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => reset('forgot')}
+                  className="font-sans text-[11.5px] text-ink-soft mt-3 focus-visible:outline-none"
+                >
+                  Forgot your password?
+                </button>
+              )}
+
+              <p className="font-mono text-[10px] text-ink-soft my-4">— or —</p>
+              <p className="font-sans text-[11.5px] text-ink-soft mt-2">
+                {view === 'signup' ? 'Already have an account? ' : 'New here? '}
+                <button
+                  type="button"
+                  onClick={() => reset(view === 'signup' ? 'login' : 'signup')}
+                  className="font-semibold text-moss focus-visible:outline-none"
+                >
+                  {view === 'signup' ? 'Log in' : 'Create an account'}
+                </button>
+              </p>
+            </>
+          )}
+
+          {/* ── Forgot password ────────────────────────────────────────── */}
+          {view === 'forgot' && (
+            <>
+              <p className="font-sans text-[12.5px] text-ink-soft mb-6">
+                Enter your email and we'll send a reset link.
+              </p>
+
+              {error && (
+                <div className="bg-rust-soft border border-line rounded-xl px-4 py-2.5 mb-4 text-left">
+                  <p className="font-sans text-sm text-rust">{error}</p>
+                </div>
+              )}
+
+              <form onSubmit={handleForgot} className="space-y-2.5 text-left">
+                <input
+                  type="email"
+                  placeholder="your@email.com"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  required
+                  className="w-full bg-paper-card border border-line rounded-xl px-4 py-3 font-sans text-[13px] text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full bg-moss text-paper-card font-sans font-semibold text-[13.5px] py-3.5 rounded-xl mt-2 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                >
+                  {loading ? 'Sending…' : 'Send reset link'}
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => reset('login')}
+                className="font-sans text-[11.5px] text-ink-soft mt-4 focus-visible:outline-none"
+              >
+                ← Back to log in
+              </button>
+            </>
+          )}
+
+          {/* ── Reset link sent ───────────────────────────────────────── */}
+          {view === 'forgot_sent' && (
+            <>
+              <p className="font-sans text-[12.5px] text-ink-soft mb-6">
+                If an account with <strong>{email}</strong> exists, a reset link has been sent. Check your inbox.
+              </p>
+              <button
+                type="button"
+                onClick={() => reset('login')}
+                className="w-full bg-moss text-paper-card font-sans font-semibold text-[13.5px] py-3.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+              >
+                Back to log in
+              </button>
+            </>
+          )}
+
+          {/* ── Email verification notice ─────────────────────────────── */}
+          {view === 'verify_notice' && (
+            <>
+              <p className="font-sans text-[12.5px] text-ink-soft mb-6">
+                A verification link has been sent to <strong>{email}</strong>. Check your inbox and click the link to verify your account.
+              </p>
+
+              {error && (
+                <div className="bg-rust-soft border border-line rounded-xl px-4 py-2.5 mb-4 text-left">
+                  <p className="font-sans text-sm text-rust">{error}</p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleResend}
+                className="w-full bg-moss text-paper-card font-sans font-semibold text-[13.5px] py-3.5 rounded-xl disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+              >
+                {loading ? 'Sending…' : 'Resend verification email'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { onClose(); if (onSuccess) onSuccess() }}
+                className="font-sans text-[11.5px] text-ink-soft mt-4 focus-visible:outline-none"
+              >
+                Continue to app →
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )

@@ -10,6 +10,15 @@ body {
   color: #2C2A1F;            /* ink — matches the new default text color */
 }
 
+/* Hide scrollbars on horizontal scroll strips while keeping them functional */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
 /* Keyboard focus ring — visible for keyboard users, hidden for mouse/touch */
 *:focus-visible {
   outline: 2px solid #4ADE80;

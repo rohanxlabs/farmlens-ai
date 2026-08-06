@@ -82,7 +82,9 @@ export function useWeatherLocation(): WeatherLocationState {
   // Geolocation on mount — same pattern as WeatherCard
   useEffect(() => {
     if (!navigator.geolocation) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronous capability check before any async work; no cascade risk
       setError('Location not supported. Search your city below.')
+       
       setLoading(false)
       return
     }

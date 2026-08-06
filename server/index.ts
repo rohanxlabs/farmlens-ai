@@ -10,8 +10,10 @@ import authRouter from './routes/auth.js';
 import fieldsRouter from './routes/fields.js';
 import insightsRouter from './routes/insights.js';
 import settingsRouter from './routes/settings.js';
+import aiRouter from './routes/ai.js';
 import { initDB, getScans } from './db.js';
-import { requireAuth, AuthedRequest } from './middleware/auth.js';
+import type { AuthedRequest } from './middleware/auth.js';
+import { requireAuth } from './middleware/auth.js';
 
 dotenv.config();
 
@@ -46,6 +48,7 @@ app.use('/api/chat', chatRouter);
 app.use('/api/fields', fieldsRouter);
 app.use('/api/insights', insightsRouter);
 app.use('/api/settings', settingsRouter);
+app.use('/api/ai', aiRouter);
 
 app.get('/api/scans', requireAuth, async (req: AuthedRequest, res) => {
   try {

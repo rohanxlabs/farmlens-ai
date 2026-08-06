@@ -1,23 +1,31 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Chip, Button, Input } from '../components/ui'
 import type { Field } from '../hooks/useScanAnalysis'
 import { authFetch } from '../lib/api'
 
-const CROP_OPTIONS = ['Tomato', 'Wheat', 'Cotton', 'Rice', 'Maize', 'Other'] as const
+// ── Crop options with emoji ────────────────────────────────────────────────────
+const CROP_OPTIONS: { label: string; emoji: string }[] = [
+  { label: 'Tomato',  emoji: '🍅' },
+  { label: 'Wheat',   emoji: '🌾' },
+  { label: 'Cotton',  emoji: '🌱' },
+  { label: 'Rice',    emoji: '🌾' },
+  { label: 'Maize',   emoji: '🌽' },
+  { label: 'Other',   emoji: '➕' },
+]
+
+// ── Step indicator (3 dots, first 2 filled = account created, now setting up fields)
+const STEPS = [true, true, false]
 
 export default function FieldSetup() {
   const navigate = useNavigate()
 
-  const [fields, setFields] = useState<Field[]>([])
+  const [fields,        setFields]        = useState<Field[]>([])
   const [loadingFields, setLoadingFields] = useState(true)
-
-  // Form state
-  const [name, setName] = useState('')
-  const [crop, setCrop] = useState<string>('')
-  const [acreage, setAcreage] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [formError, setFormError] = useState<string | null>(null)
+  const [name,          setName]          = useState('')
+  const [crop,          setCrop]          = useState('')
+  const [acreage,       setAcreage]       = useState('')
+  const [submitting,    setSubmitting]    = useState(false)
+  const [formError,     setFormError]     = useState<string | null>(null)
 
   const fetchFields = async () => {
     try {
@@ -31,23 +39,13 @@ export default function FieldSetup() {
     }
   }
 
-  useEffect(() => {
-    fetchFields()
-  }, [])
+  useEffect(() => { fetchFields() }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setFormError(null)
-
-    if (!name.trim()) {
-      setFormError('Field name is required.')
-      return
-    }
-    if (!crop) {
-      setFormError('Please select a crop.')
-      return
-    }
-
+    if (!name.trim()) { setFormError('Field name is required.'); return }
+    if (!crop)        { setFormError('Please select a crop.'); return }
     setSubmitting(true)
     try {
       const res = await authFetch('/api/fields', {
@@ -59,13 +57,10 @@ export default function FieldSetup() {
           acreage: acreage ? parseFloat(acreage) : null,
         }),
       })
-
       if (!res.ok) {
         const data = await res.json()
         throw new Error(data.error || 'Failed to create field')
       }
-
-      // Refresh list and clear form
       await fetchFields()
       setName('')
       setCrop('')
@@ -78,117 +73,130 @@ export default function FieldSetup() {
   }
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-10 pb-24">
-      <div className="max-w-xl mx-auto space-y-8">
+    <div className="min-h-screen bg-paper flex flex-col pb-24">
 
-        {/* ── Header ────────────────────────────────────────────────────── */}
-        <div>
-          <h1 className="font-display text-4xl font-semibold text-ink leading-tight">
-            Set up your fields
-          </h1>
-          <p className="font-sans text-sm text-ink-soft mt-2">
-            Add the fields you manage so FarmLens can tag scans and track health over time.
-          </p>
+      {/* ── Header ────────────────────────────────────────────────────────── */}
+      <div className="px-6 pt-6 pb-2">
+        {/* Step progress dots */}
+        <div className="flex gap-1.5 mb-5">
+          {STEPS.map((done, i) => (
+            <div
+              key={i}
+              className={`h-1 flex-1 rounded-full transition-colors ${done ? 'bg-moss' : 'bg-line'}`}
+            />
+          ))}
+        </div>
+        <h1 className="font-display text-[22px] font-semibold text-ink mb-1">Set up your fields</h1>
+        <p className="font-sans text-[12px] text-ink-soft">
+          Add each field so we can track its health separately
+        </p>
+      </div>
+
+      {/* ── Scrollable content ────────────────────────────────────────────── */}
+      <div className="flex-1 overflow-y-auto px-6 pb-4">
+
+        {/* Field name */}
+        <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mt-5 mb-1.5">
+          Field name
+        </p>
+        <input
+          type="text"
+          value={name}
+          onChange={e => setName(e.target.value)}
+          placeholder="e.g. North Block"
+          className="w-full bg-paper-card border border-line rounded-xl px-4 py-3 font-sans text-[13px] text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
+        />
+
+        {/* Crop type grid */}
+        <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mt-4 mb-2">
+          Crop type
+        </p>
+        <div className="grid grid-cols-3 gap-2">
+          {CROP_OPTIONS.map(({ label, emoji }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setCrop(label)}
+              className={`flex flex-col items-center py-3 px-2 rounded-xl border-[1.5px] text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss ${
+                crop === label
+                  ? 'border-moss bg-moss-soft text-moss-deep'
+                  : 'border-line bg-paper-card text-ink'
+              }`}
+            >
+              <span className="text-lg mb-1">{emoji}</span>
+              {label}
+            </button>
+          ))}
         </div>
 
-        {/* ── Existing fields list ──────────────────────────────────────── */}
+        {/* Acreage */}
+        <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mt-4 mb-1.5">
+          Acreage <span className="normal-case">(optional)</span>
+        </p>
+        <input
+          type="number"
+          min="0"
+          step="0.1"
+          value={acreage}
+          onChange={e => setAcreage(e.target.value)}
+          placeholder="e.g. 2.4"
+          className="w-full bg-paper-card border border-line rounded-xl px-4 py-3 font-sans text-[13px] text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
+        />
+
+        {/* Error */}
+        {formError && (
+          <p className="font-sans text-sm text-rust mt-2">{formError}</p>
+        )}
+
+        {/* Add button */}
+        <button
+          type="button"
+          onClick={handleSubmit}
+          disabled={submitting}
+          className="w-full mt-4 border-[1.5px] border-dashed border-moss rounded-xl py-3 text-center font-sans text-[12px] font-semibold text-moss disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+        >
+          {submitting ? 'Adding…' : '+ Add another field'}
+        </button>
+
+        {/* Already added list */}
         {loadingFields ? (
-          <p className="font-mono text-[11px] text-ink-soft">Loading fields…</p>
-        ) : fields.length > 0 ? (
-          <section>
-            <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-3">
+          <p className="font-mono text-[11px] text-ink-soft mt-6">Loading…</p>
+        ) : fields.length > 0 && (
+          <>
+            <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mt-5 mb-2">
               Already added
             </p>
             <div className="space-y-2">
-              {fields.map((f) => (
-                <Card key={f.id} padding="p-3">
-                  <div className="flex items-center gap-3">
-                    <span className="w-2 h-2 rounded-full bg-moss flex-shrink-0" />
-                    <span className="font-sans font-medium text-sm text-ink flex-1">{f.name}</span>
-                    <Chip>{f.crop}</Chip>
-                    {f.acreage != null && (
-                      <span className="font-mono text-[11px] text-ink-soft">{f.acreage} ac</span>
-                    )}
-                  </div>
-                </Card>
+              {fields.map(f => (
+                <div
+                  key={f.id}
+                  className="flex items-center gap-2.5 bg-paper-card border border-line rounded-xl px-3.5 py-2.5"
+                >
+                  <span className="w-2 h-2 rounded-full bg-moss flex-shrink-0" />
+                  <span className="font-sans font-semibold text-[12.5px] text-ink flex-1">{f.name}</span>
+                  <span className="font-sans text-[11px] text-ink-soft">
+                    {f.crop}
+                    {f.acreage != null ? ` · ${f.acreage} ac` : ''}
+                  </span>
+                </div>
               ))}
             </div>
-          </section>
-        ) : null}
-
-        {/* ── Add field form ────────────────────────────────────────────── */}
-        <Card>
-          <h2 className="font-display text-xl font-semibold text-ink mb-5">
-            Add a field
-          </h2>
-
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {/* Name */}
-            <Input
-              id="field-name"
-              label="Field name"
-              type="text"
-              value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder="e.g. North Block"
-            />
-
-            {/* Crop selector */}
-            <div>
-              <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2">
-                Crop
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {CROP_OPTIONS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCrop(c)}
-                    className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded-full"
-                  >
-                    <Chip active={crop === c}>{c}</Chip>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Acreage */}
-            <Input
-              id="field-acreage"
-              label="Acreage (optional)"
-              type="number"
-              min="0"
-              step="0.1"
-              value={acreage}
-              onChange={e => setAcreage(e.target.value)}
-              placeholder="e.g. 12.5"
-            />
-
-            {/* Error */}
-            {formError && (
-              <p className="font-sans text-sm text-rust">{formError}</p>
-            )}
-
-            {/* Submit */}
-            <Button
-              type="submit"
-              variant="primary"
-              fullWidth
-              disabled={submitting}
-            >
-              {submitting ? 'Adding…' : '+ Add Field'}
-            </Button>
-          </form>
-        </Card>
-
-        {/* ── Continue button ───────────────────────────────────────────── */}
-        <div className="flex justify-end">
-          <Button variant="secondary" onClick={() => navigate('/dashboard')}>
-            Continue to Dashboard →
-          </Button>
-        </div>
+          </>
+        )}
 
       </div>
+
+      {/* ── Sticky footer ─────────────────────────────────────────────────── */}
+      <div className="sticky bottom-0 left-0 right-0 bg-paper border-t border-line px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <button
+          type="button"
+          onClick={() => navigate('/dashboard')}
+          className="w-full bg-moss text-paper-card font-sans font-semibold text-[13.5px] py-3.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+        >
+          Continue
+        </button>
+      </div>
+
     </div>
   )
 }
