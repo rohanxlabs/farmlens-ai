@@ -172,6 +172,21 @@ export async function initDB() {
     )
   `)
 
+  // ── Step 14: ensure ai_calls table exists ─────────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ai_calls (
+      id SERIAL PRIMARY KEY,
+      user_id UUID REFERENCES users ON DELETE SET NULL,
+      call_type TEXT NOT NULL,
+      model TEXT NOT NULL,
+      prompt_version TEXT,
+      success BOOLEAN NOT NULL,
+      latency_ms INTEGER NOT NULL,
+      error_message TEXT,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `)
+
   console.log('✅ Database initialized')
 }
 

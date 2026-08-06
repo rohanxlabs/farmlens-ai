@@ -1,17 +1,10 @@
 import axios, { AxiosError } from 'axios';
+import { DiseaseAnalysisSchema, DiseaseAnalysis } from '../schemas/diseaseAnalysis';
+import { DISEASE_ANALYSIS_PROMPT, DISEASE_ANALYSIS_PROMPT_VERSION } from '../prompts/diseaseAnalysis';
+import { logAiCall } from './aiCallLogger';
 
-interface DiseaseAnalysis {
-  disease: string;
-  confidence: number;
-  severity: string;
-  affectedArea: string;
-  treatment: {
-    pesticide: string;
-    dosage: string;
-    schedule: string;
-  };
-  description: string;
-}
+// Re-export the type so callers that imported it from here continue to work
+export type { DiseaseAnalysis };
 
 // Free vision models tried in order — first available wins
 const FREE_VISION_MODELS = [
@@ -24,41 +17,193 @@ async function callOpenRouter(
   apiKey: string,
   model: string,
   dataUrl: string,
-  prompt: string
+  prompt: string,
+  userId: string | undefined
 ): Promise<DiseaseAnalysis> {
-  const response = await axios.post(
-    'https://openrouter.ai/api/v1/chat/completions',
-    {
-      model,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: dataUrl } }
-          ]
+  // ── Initial attempt ─────────────────────────────────────────────────────
+  const t0 = Date.now();
+  let aiResponse: string;
+  try {
+    const response = await axios.post(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          }
+        ]
+      },
+      {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
         }
-      ]
-    },
-    {
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json'
       }
-    }
-  );
+    );
+    aiResponse = response.data.choices[0]?.message?.content || '';
+  } catch (err) {
+    const latencyMs = Date.now() - t0;
+    const message = (err as AxiosError<any>).response?.data?.error?.message ?? (err as Error).message;
+    logAiCall({
+      userId,
+      callType: 'vision_analysis',
+      model,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      success: false,
+      latencyMs,
+      errorMessage: message,
+    });
+    throw err;
+  }
 
-  const aiResponse = response.data.choices[0]?.message?.content || '';
   const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {
+    const latencyMs = Date.now() - t0;
+    logAiCall({
+      userId,
+      callType: 'vision_analysis',
+      model,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      success: false,
+      latencyMs,
+      errorMessage: 'No valid JSON found in AI response',
+    });
     throw new Error('No valid JSON found in AI response');
   }
-  return JSON.parse(jsonMatch[0]) as DiseaseAnalysis;
+
+  const parsed = JSON.parse(jsonMatch[0]);
+  const validation = DiseaseAnalysisSchema.safeParse(parsed);
+
+  if (validation.success) {
+    logAiCall({
+      userId,
+      callType: 'vision_analysis',
+      model,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      success: true,
+      latencyMs: Date.now() - t0,
+    });
+    return validation.data;
+  }
+
+  // ── Validation failed: one repair attempt ──────────────────────────────
+  const zodSummary = validation.error.issues
+    .map(e => `${e.path.map(String).join('.')}: ${e.message}`)
+    .join('; ');
+
+  logAiCall({
+    userId,
+    callType: 'vision_analysis',
+    model,
+    promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+    success: false,
+    latencyMs: Date.now() - t0,
+    errorMessage: `Zod validation failed: ${zodSummary}`,
+  });
+
+  const t1 = Date.now();
+  let repairResponse: string;
+  try {
+    const repairResult = await axios.post(
+      'https://openrouter.ai/api/v1/chat/completions',
+      {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } }
+            ]
+          },
+          {
+            role: 'assistant',
+            content: aiResponse
+          },
+          {
+            role: 'user',
+            content: `Your previous response was invalid: ${zodSummary}. Return ONLY the corrected JSON object matching the exact schema, no other text.`
+          }
+        ]
+      },
+      {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+    repairResponse = repairResult.data.choices[0]?.message?.content || '';
+  } catch (err) {
+    const latencyMs = Date.now() - t1;
+    const message = (err as AxiosError<any>).response?.data?.error?.message ?? (err as Error).message;
+    logAiCall({
+      userId,
+      callType: 'vision_analysis',
+      model,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      success: false,
+      latencyMs,
+      errorMessage: `Repair attempt failed: ${message}`,
+    });
+    throw err;
+  }
+
+  const repairJsonMatch = repairResponse.match(/\{[\s\S]*\}/);
+  if (!repairJsonMatch) {
+    const latencyMs = Date.now() - t1;
+    logAiCall({
+      userId,
+      callType: 'vision_analysis',
+      model,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      success: false,
+      latencyMs,
+      errorMessage: 'Repair attempt: no valid JSON found',
+    });
+    throw new Error('No valid JSON found in AI response');
+  }
+
+  const repairParsed = JSON.parse(repairJsonMatch[0]);
+  const repairValidation = DiseaseAnalysisSchema.safeParse(repairParsed);
+
+  if (repairValidation.success) {
+    logAiCall({
+      userId,
+      callType: 'vision_analysis',
+      model,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      success: true,
+      latencyMs: Date.now() - t1,
+    });
+    return repairValidation.data;
+  }
+
+  const repairZodSummary = repairValidation.error.issues
+    .map(e => `${e.path.map(String).join('.')}: ${e.message}`)
+    .join('; ');
+  const latencyMs = Date.now() - t1;
+  logAiCall({
+    userId,
+    callType: 'vision_analysis',
+    model,
+    promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+    success: false,
+    latencyMs,
+    errorMessage: `Repair attempt zod validation failed: ${repairZodSummary}`,
+  });
+  throw new Error(`Schema validation failed after repair attempt: ${repairZodSummary}`);
 }
 
 export async function analyzeImage(
   imageBuffer: Buffer,
-  mimeType: string
+  mimeType: string,
+  userId?: string
 ): Promise<DiseaseAnalysis> {
   const apiKey = process.env.OPENROUTER_API_KEY;
 
@@ -68,20 +213,6 @@ export async function analyzeImage(
 
   const base64Image = imageBuffer.toString('base64');
   const dataUrl = `data:${mimeType};base64,${base64Image}`;
-
-  const prompt = `You are an expert agricultural plant pathologist. Analyze this crop image and respond ONLY with a valid JSON object in this exact format, no extra text:
-{
-  "disease": "disease name or Healthy",
-  "confidence": 92,
-  "severity": "Low | Medium | High | None",
-  "affectedArea": "estimated % or description",
-  "treatment": {
-    "pesticide": "name or none required",
-    "dosage": "amount per litre",
-    "schedule": "how often and for how long"
-  },
-  "description": "2 sentence explanation of the disease"
-}`;
 
   // Use env override as first choice, then fall through the free model list
   const primaryModel = process.env.OPENROUTER_VISION_MODEL;
@@ -93,7 +224,7 @@ export async function analyzeImage(
 
   for (const model of modelsToTry) {
     try {
-      const result = await callOpenRouter(apiKey, model, dataUrl, prompt);
+      const result = await callOpenRouter(apiKey, model, dataUrl, DISEASE_ANALYSIS_PROMPT, userId);
       if (model !== modelsToTry[0]) {
         console.log(`✅ Image analysis succeeded with fallback model: ${model}`);
       }

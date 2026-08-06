@@ -53,7 +53,7 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
     }
 
     // Call OpenRouter service to analyze the image (always jpeg after processing)
-    const result = await analyzeImage(processedBuffer, 'image/jpeg');
+    const result = await analyzeImage(processedBuffer, 'image/jpeg', req.user!.id);
 
     // Try to save scan to DB (don't block response)
     // fieldId is optional — sent as a FormData text field alongside the image
