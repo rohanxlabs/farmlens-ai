@@ -1,4 +1,5 @@
 import express from 'express';
+import helmet from 'helmet';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -13,6 +14,9 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+// Security headers — applied before all routes
+app.use(helmet());
 
 // Middleware — CORS is only needed in development (production serves React from same origin)
 if (process.env.NODE_ENV !== 'production') {
@@ -57,12 +61,28 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Start server
-app.listen(PORT, async () => {
-  await initDB();
-  console.log(
-    `🚀 FarmLens AI server running on http://localhost:${PORT}`
-  );
-  console.log(
-    `📡 API endpoints available at http://localhost:${PORT}/api`
-  );
+const server = app.listen(PORT, async () => {
+  console.log(`🚀 FarmLens AI server running on http://localhost:${PORT}`);
+  console.log(`📡 API endpoints available at http://localhost:${PORT}/api`);
+
+  if (!process.env.DATABASE_URL) {
+    console.warn('⚠️  DATABASE_URL not set — skipping DB init. Set it in .env to enable database features.');
+    return;
+  }
+
+  try {
+    await initDB();
+  } catch (err) {
+    console.error('❌ Database init failed:', (err as Error).message);
+    console.error('   Check that DATABASE_URL in .env is correct and the database is reachable.');
+  }
+});
+
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`❌ Port ${PORT} is already in use. Kill the existing process and retry.`);
+    console.error(`   Run: Get-NetTCPConnection -LocalPort ${PORT} | Select OwningProcess | Stop-Process`);
+    process.exit(1);
+  }
+  throw err;
 });

@@ -1,5 +1,6 @@
 import express from 'express'
 import rateLimit from 'express-rate-limit'
+import { chatCompletion, ChatMessage } from '../services/groq'
 
 // 20 chat requests per IP per 15 minutes
 const chatRateLimit = rateLimit({
@@ -12,11 +13,28 @@ const chatRateLimit = rateLimit({
 
 const router = express.Router()
 
+// Max history entries to prevent token bloat
+const MAX_HISTORY = 20
+const MAX_CONTENT_LENGTH = 2000
+
 router.post('/', chatRateLimit, async (req, res) => {
   try {
     const { message, history = [] } = req.body
 
-    const messages = [
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'message is required' })
+    }
+
+    // Sanitise history: only allow user/assistant roles, cap length and count
+    const sanitisedHistory = (Array.isArray(history) ? history : [])
+      .filter((msg: any) => msg.role === 'user' || msg.role === 'assistant')
+      .slice(-MAX_HISTORY)
+      .map((msg: any) => ({
+        role: msg.role as 'user' | 'assistant',
+        content: String(msg.content).slice(0, MAX_CONTENT_LENGTH)
+      }))
+
+    const messages: ChatMessage[] = [
       {
         role: 'system',
         content: `You are an expert AI Farm Advisor with deep knowledge of crop diseases, soil health, irrigation, seasonal farming, pest control, and organic/conventional farming practices.
@@ -25,58 +43,18 @@ Keep responses concise (2-4 sentences), practical, and farmer-friendly.
 
 Always give actionable advice.`
       },
-      ...history.map((msg: any) => ({
-        role: msg.role,
-        content: msg.content
-      })),
+      ...sanitisedHistory,
       {
         role: 'user',
-        content: message
+        content: String(message).slice(0, MAX_CONTENT_LENGTH)
       }
     ]
 
-    const response = await fetch(
-      'https://openrouter.ai/api/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': process.env.APP_URL || 'http://localhost:5173',
-          'X-Title': 'FarmLens AI'
-        },
-        body: JSON.stringify({
-          model: process.env.OPENROUTER_CHAT_MODEL || 'mistralai/mistral-7b-instruct:free',
-          messages,
-          max_tokens: 300
-        })
-      }
-    )
-
-    const data = (await response.json()) as {
-      choices?: { message: { content: string } }[]
-      error?: { message: string }
-    }
-
-    if (!response.ok) {
-      console.error('OpenRouter Error:', data)
-
-      return res.status(response.status).json({
-        error: data.error?.message || 'OpenRouter request failed'
-      })
-    }
-
-    const reply =
-      data.choices?.[0]?.message?.content ||
-      'Sorry, I could not generate a response.'
-
+    const reply = await chatCompletion(messages)
     res.json({ reply })
   } catch (err) {
     console.error('Chat error:', err)
-
-    res.status(500).json({
-      error: 'Chat failed'
-    })
+    res.status(500).json({ error: 'Chat failed' })
   }
 })
 

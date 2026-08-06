@@ -49,6 +49,7 @@ export default function ScanHistory() {
   const [scans, setScans] = useState<Scan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
 
   useEffect(() => {
     const fetchScans = async () => {
@@ -79,6 +80,10 @@ export default function ScanHistory() {
       day: 'numeric',
       year: 'numeric',
     });
+  };
+
+  const toggleExpand = (id: number) => {
+    setExpandedId(prev => (prev === id ? null : id));
   };
 
   const renderContent = () => {
@@ -125,43 +130,135 @@ export default function ScanHistory() {
 
     return (
       <div>
-        {scans.map((scan) => (
-          <div
-            key={scan.id}
-            className="group mb-2.5 flex justify-between items-center p-4 rounded-2xl transition-all duration-200 ease-in-out cursor-default"
-            style={{
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.07)',
-            }}
-          >
-            <div>
-              <h4 className="text-sm font-semibold text-[#F0FDF4] mb-1">
-                {scan.disease}
-              </h4>
-              <p className="text-xs text-[rgba(240,253,244,0.35)]">
-                {formatDate(scan.created_at)}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span
-                className="text-xs font-semibold px-2.5 py-1 rounded-full border"
-                style={{
-                  color: '#4ADE80',
-                  backgroundColor: 'rgba(74, 222, 128, 0.08)',
-                  borderColor: 'rgba(74, 222, 128, 0.15)',
-                }}
+        {scans.map((scan) => {
+          const isExpanded = expandedId === scan.id;
+          return (
+            <div
+              key={scan.id}
+              className="mb-2.5 rounded-2xl overflow-hidden"
+              style={{
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: `1px solid ${isExpanded ? 'rgba(74,222,128,0.2)' : 'rgba(255, 255, 255, 0.07)'}`,
+                transition: 'border-color 0.2s ease',
+              }}
+            >
+              {/* Compact row — click to expand */}
+              <button
+                onClick={() => toggleExpand(scan.id)}
+                aria-expanded={isExpanded}
+                aria-controls={`scan-detail-${scan.id}`}
+                className="w-full flex justify-between items-center p-4 cursor-pointer text-left"
+                style={{ background: 'transparent', border: 'none' }}
               >
-                {scan.confidence}%
-              </span>
-              <span
-                className="text-xs font-medium px-2.5 py-1 rounded-full border"
-                style={severityStyles[scan.severity] || severityStyles.Healthy}
-              >
-                {scan.severity}
-              </span>
+                <div>
+                  <h4 className="text-sm font-semibold text-[#F0FDF4] mb-1">
+                    {scan.disease}
+                  </h4>
+                  <p className="text-xs text-[rgba(240,253,244,0.35)]">
+                    {formatDate(scan.created_at)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="text-xs font-semibold px-2.5 py-1 rounded-full border"
+                    style={{
+                      color: '#4ADE80',
+                      backgroundColor: 'rgba(74, 222, 128, 0.08)',
+                      borderColor: 'rgba(74, 222, 128, 0.15)',
+                    }}
+                  >
+                    {scan.confidence}%
+                  </span>
+                  <span
+                    className="text-xs font-medium px-2.5 py-1 rounded-full border"
+                    style={severityStyles[scan.severity] || severityStyles.Healthy}
+                  >
+                    {scan.severity}
+                  </span>
+                  {/* Chevron */}
+                  <span
+                    style={{
+                      color: 'rgba(240,253,244,0.3)',
+                      fontSize: '12px',
+                      transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.2s ease',
+                      display: 'inline-block',
+                      marginLeft: '4px',
+                    }}
+                    aria-hidden="true"
+                  >
+                    ▾
+                  </span>
+                </div>
+              </button>
+
+              {/* Expanded detail panel */}
+              {isExpanded && (
+                <div
+                  id={`scan-detail-${scan.id}`}
+                  style={{
+                    borderTop: '1px solid rgba(255,255,255,0.06)',
+                    padding: '16px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                  }}
+                >
+                  {/* Description */}
+                  {scan.description && (
+                    <p style={{ color: 'rgba(240,253,244,0.6)', fontSize: '13px', lineHeight: 1.6, margin: 0 }}>
+                      {scan.description}
+                    </p>
+                  )}
+
+                  {/* Affected area */}
+                  {scan.affected_area && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                      <span style={{ color: 'rgba(240,253,244,0.4)' }}>Affected Area</span>
+                      <span style={{ color: '#F0FDF4', fontWeight: 500 }}>{scan.affected_area}</span>
+                    </div>
+                  )}
+
+                  {/* Treatment plan */}
+                  {(scan.pesticide || scan.dosage || scan.schedule) && (
+                    <div
+                      style={{
+                        background: 'rgba(255,255,255,0.04)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        borderRadius: '12px',
+                        padding: '12px 14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <p style={{ color: '#F0FDF4', fontSize: '13px', fontWeight: 600, margin: 0 }}>
+                        💊 Treatment Plan
+                      </p>
+                      {[
+                        { label: 'Pesticide', value: scan.pesticide },
+                        { label: 'Dosage', value: scan.dosage },
+                        { label: 'Schedule', value: scan.schedule },
+                      ]
+                        .filter(item => item.value)
+                        .map(item => (
+                          <div
+                            key={item.label}
+                            style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}
+                          >
+                            <span style={{ color: 'rgba(240,253,244,0.4)' }}>{item.label}</span>
+                            <span style={{ color: '#F0FDF4', fontWeight: 500, textAlign: 'right', maxWidth: '60%' }}>
+                              {item.value}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     );
   };

@@ -165,6 +165,7 @@ export default function WeatherCard() {
                 <button
                   key={i}
                   onClick={() => selectCity(city)}
+                  aria-label={`Select ${city.name}, ${city.country}`}
                   style={{
                     textAlign: 'left',
                     background: 'transparent',

@@ -85,6 +85,11 @@ export default function ResultCard({ result }: ResultCardProps) {
           </span>
         </div>
         <div
+          role="progressbar"
+          aria-label="Confidence"
+          aria-valuenow={result.confidence}
+          aria-valuemin={0}
+          aria-valuemax={100}
           className="w-full h-1.5 rounded-full overflow-hidden"
           style={{ backgroundColor: 'rgba(255,255,255,0.08)' }}
         >

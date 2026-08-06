@@ -225,39 +225,41 @@ import { useState, useEffect, useRef }
              display: 'flex', 
              gap: '8px' 
            }}> 
-             <input 
-               type="text" 
-               value={input} 
-               onChange={e => setInput(e.target.value)} 
-               onKeyDown={e => e.key === 'Enter' && handleSend()} 
-               placeholder="Ask the AI Farm Advisor..." 
-               style={{ 
-                 flex: 1, 
-                 background: 'rgba(0,0,0,0.2)', 
-                 border: '1px solid rgba(255,255,255,0.1)', 
-                 borderRadius: '10px', 
-                 padding: '10px 14px', 
-                 color: '#F0FDF4', 
-                 fontSize: '14px' 
-               }} 
-             /> 
-             <button 
-               onClick={handleSend} 
-               disabled={isLoading} 
-               style={{ 
-                 background: 'rgba(74,222,128,0.15)', 
-                 border: '1px solid rgba(74,222,128,0.3)', 
-                 color: '#4ADE80', 
-                 padding: '0 20px', 
-                 borderRadius: '10px', 
-                 fontSize: '14px', 
-                 fontWeight: 600, 
-                 cursor: 'pointer', 
-                 opacity: isLoading ? 0.5 : 1 
-               }} 
-             > 
-               Send 
-             </button> 
+             <input
+               type="text"
+               value={input}
+               onChange={e => setInput(e.target.value)}
+               onKeyDown={e => e.key === 'Enter' && handleSend()}
+               placeholder="Ask the AI Farm Advisor..."
+               aria-label="Message input"
+               style={{
+                 flex: 1,
+                 background: 'rgba(0,0,0,0.2)',
+                 border: '1px solid rgba(255,255,255,0.1)',
+                 borderRadius: '10px',
+                 padding: '10px 14px',
+                 color: '#F0FDF4',
+                 fontSize: '14px'
+               }}
+             />
+             <button
+               onClick={handleSend}
+               disabled={isLoading}
+               aria-label={isLoading ? 'Sending message' : 'Send message'}
+               style={{
+                 background: 'rgba(74,222,128,0.15)',
+                 border: '1px solid rgba(74,222,128,0.3)',
+                 color: '#4ADE80',
+                 padding: '0 20px',
+                 borderRadius: '10px',
+                 fontSize: '14px',
+                 fontWeight: 600,
+                 cursor: 'pointer',
+                 opacity: isLoading ? 0.5 : 1
+               }}
+             >
+               Send
+             </button>
            </div> 
          </div> 
        </div> 

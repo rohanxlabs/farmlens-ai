@@ -1,23 +1,20 @@
-import { neon } from '@neondatabase/serverless'
-import dotenv from 'dotenv'
-dotenv.config()
-
-const sql = neon(process.env.DATABASE_URL!)
+import { pool } from './db/pool'
 
 export async function initDB() {
-  // users must exist before scans (FK dependency)
-  await sql`
+  // ── Step 1: ensure users table exists ──────────────────────────────────────
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
-      id VARCHAR(255) PRIMARY KEY,
-      email VARCHAR(255) UNIQUE NOT NULL,
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      email TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
-      created_at TIMESTAMP DEFAULT NOW()
+      created_at TIMESTAMPTZ DEFAULT NOW()
     )
-  `
-  await sql`
+  `)
+
+  // ── Step 2: ensure scans table exists (without FK — safe for fresh DBs) ────
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS scans (
       id SERIAL PRIMARY KEY,
-      user_id VARCHAR(255) NOT NULL REFERENCES users(id),
       disease VARCHAR(255) NOT NULL,
       confidence INTEGER NOT NULL,
       severity VARCHAR(50) NOT NULL,
@@ -28,11 +25,53 @@ export async function initDB() {
       description TEXT,
       created_at TIMESTAMP DEFAULT NOW()
     )
-  `
-  // Migration: add user_id to existing scans table if the column is missing
-  await sql`
-    ALTER TABLE scans ADD COLUMN IF NOT EXISTS user_id VARCHAR(255) REFERENCES users(id)
-  `
+  `)
+
+  // ── Step 3: add user_id column if missing (nullable — for existing rows) ───
+  // Use uuid type to match users.id; cast existing varchar column if needed.
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'scans' AND column_name = 'user_id'
+      ) THEN
+        ALTER TABLE scans ADD COLUMN user_id UUID;
+      ELSIF (
+        SELECT data_type FROM information_schema.columns
+        WHERE table_name = 'scans' AND column_name = 'user_id'
+      ) != 'uuid' THEN
+        -- Cast varchar → uuid (only safe when all existing rows have user_id IS NULL)
+        DELETE FROM scans WHERE user_id IS NOT NULL AND user_id::text NOT IN (SELECT id::text FROM users);
+        ALTER TABLE scans ALTER COLUMN user_id TYPE UUID USING user_id::uuid;
+      END IF;
+    END
+    $$
+  `)
+
+  // ── Step 4: purge anonymous scans so FK constraint can be applied ────────────
+  await pool.query(`DELETE FROM scans WHERE user_id IS NULL`)
+
+  // ── Step 5: add FK constraint if it doesn't already exist ──────────────────
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE constraint_name = 'scans_user_id_fkey'
+          AND table_name = 'scans'
+      ) THEN
+        ALTER TABLE scans
+          ADD CONSTRAINT scans_user_id_fkey
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+      END IF;
+    END
+    $$
+  `)
+
+  // ── Step 6: enforce NOT NULL on user_id ────────────────────────────────────
+  await pool.query(`ALTER TABLE scans ALTER COLUMN user_id SET NOT NULL`)
+
   console.log('✅ Database initialized')
 }
 
@@ -51,41 +90,34 @@ export async function saveScan(
     description: string
   }
 ) {
-  const saved = await sql`
-    INSERT INTO scans (
-      user_id,
-      disease,
-      confidence,
-      severity,
-      affected_area,
-      pesticide,
-      dosage,
-      schedule,
-      description
-    ) VALUES (
-      ${userId},
-      ${result.disease},
-      ${result.confidence},
-      ${result.severity},
-      ${result.affectedArea},
-      ${result.treatment.pesticide},
-      ${result.treatment.dosage},
-      ${result.treatment.schedule},
-      ${result.description}
-    )
-    RETURNING *
-  `
-  return saved[0]
+  const { rows } = await pool.query(
+    `INSERT INTO scans (
+      user_id, disease, confidence, severity, affected_area,
+      pesticide, dosage, schedule, description
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    RETURNING *`,
+    [
+      userId,
+      result.disease,
+      result.confidence,
+      result.severity,
+      result.affectedArea,
+      result.treatment.pesticide,
+      result.treatment.dosage,
+      result.treatment.schedule,
+      result.description
+    ]
+  )
+  return rows[0]
 }
 
 export async function getScans(userId: string) {
-  const scans = await sql`
-    SELECT * FROM scans
-    WHERE user_id = ${userId}
-    ORDER BY created_at DESC
-    LIMIT 10
-  `
-  return scans
+  const { rows } = await pool.query(
+    `SELECT * FROM scans
+     WHERE user_id = $1
+     ORDER BY created_at DESC
+     LIMIT 10`,
+    [userId]
+  )
+  return rows
 }
-
-export default sql

@@ -1,7 +1,8 @@
 import express from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
-import { analyzeImage } from '../services/openrouter.js';
+import sharp from 'sharp';
+import { analyzeImage } from '../services/groq';
 import { saveScan } from '../db.js';
 import { requireAuth, AuthedRequest } from '../middleware/auth.js';
 
@@ -16,11 +17,21 @@ const analyzeRateLimit = rateLimit({
 
 const router = express.Router();
 
-// Configure multer for memory storage
+// Allowed image MIME types
+const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+// Configure multer with memory storage and MIME type allowlist
 const storage = multer.memoryStorage();
-const upload = multer({ 
+const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_MIME_TYPES.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('INVALID_MIME_TYPE'));
+    }
+  }
 });
 
 // POST /api/analyze — requires authentication
@@ -30,11 +41,19 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
       return res.status(400).json({ error: 'No image file provided' });
     }
 
-    const imageBuffer = req.file.buffer;
-    const mimeType = req.file.mimetype;
+    // Resize and compress image before sending to AI (reduces payload ~80%)
+    let processedBuffer: Buffer;
+    try {
+      processedBuffer = await sharp(req.file.buffer)
+        .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 85 })
+        .toBuffer();
+    } catch {
+      return res.status(400).json({ error: 'Invalid or corrupt image file' });
+    }
 
-    // Call OpenRouter service to analyze the image
-    const result = await analyzeImage(imageBuffer, mimeType);
+    // Call OpenRouter service to analyze the image (always jpeg after processing)
+    const result = await analyzeImage(processedBuffer, 'image/jpeg');
 
     // Try to save scan to DB (don't block response)
     try {
@@ -46,9 +65,31 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
 
     res.json(result);
   } catch (error: any) {
+    // Handle Multer file type rejection
+    if (error.message === 'INVALID_MIME_TYPE') {
+      return res.status(400).json({ error: 'Only JPEG, PNG, WebP, or GIF images are accepted' });
+    }
     console.error('Error analyzing image:', error);
     res.status(500).json({ error: 'Failed to analyze image' });
   }
+});
+
+// Catch multer/busboy parse errors (e.g. missing multipart boundary, file too large)
+// These are thrown synchronously by multer middleware before the route handler runs
+// and bypass the try/catch inside the handler, so they need a dedicated error middleware.
+router.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ error: 'File too large — maximum 10 MB allowed' });
+  }
+  if (err.message === 'INVALID_MIME_TYPE') {
+    return res.status(400).json({ error: 'Only JPEG, PNG, WebP, or GIF images are accepted' });
+  }
+  // multer/busboy parse errors (malformed multipart, boundary not found, etc.)
+  if (err.message && err.message.includes('Multipart')) {
+    return res.status(400).json({ error: 'Invalid multipart request — include an image file' });
+  }
+  console.error('Analyze route error:', err);
+  res.status(500).json({ error: 'Failed to analyze image' });
 });
 
 export default router;
