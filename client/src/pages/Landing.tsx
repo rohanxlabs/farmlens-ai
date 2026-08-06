@@ -340,7 +340,7 @@ export default function Landing() {
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onSuccess={() => navigate('/scan')}
+        onSuccess={() => navigate('/dashboard', { replace: true })}
       />
     </div>
   )

@@ -1,0 +1,83 @@
+import { Router } from 'express'
+import { requireAuth, AuthedRequest } from '../middleware/auth'
+import { createField, getFields, getField, refreshHealthScore, deleteField } from '../services/fieldRepository'
+
+const router = Router()
+
+// GET /api/fields — return all fields belonging to the authenticated user
+router.get('/', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const fields = await getFields(req.user!.id)
+    res.json(fields)
+  } catch (err) {
+    console.error('Error fetching fields:', err)
+    res.status(500).json({ error: 'Failed to fetch fields' })
+  }
+})
+
+// POST /api/fields — create a new field for the authenticated user
+router.post('/', requireAuth, async (req: AuthedRequest, res) => {
+  const { name, crop, acreage } = req.body
+
+  if (!name || !crop) {
+    return res.status(400).json({ error: 'name and crop are required' })
+  }
+
+  try {
+    const field = await createField(req.user!.id, { name, crop, acreage })
+    res.status(201).json(field)
+  } catch (err) {
+    console.error('Error creating field:', err)
+    res.status(500).json({ error: 'Failed to create field' })
+  }
+})
+
+// GET /api/fields/:id — return a single field owned by the authenticated user
+router.get('/:id', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const field = await getField(req.user!.id, req.params.id)
+    if (!field) {
+      return res.status(404).json({ error: 'Field not found' })
+    }
+    res.json(field)
+  } catch (err) {
+    console.error('Error fetching field:', err)
+    res.status(500).json({ error: 'Failed to fetch field' })
+  }
+})
+
+// POST /api/fields/:id/refresh-health — simulate a satellite health-score pass.
+// Nudges health_score by ±1–4, clamped 40–100. Stores previous value for insight engine.
+// PLACEHOLDER: replace with real satellite/NDVI integration in a future tier.
+router.post('/:id/refresh-health', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const updated = await refreshHealthScore(req.user!.id, req.params.id)
+    if (!updated) {
+      return res.status(404).json({ error: 'Field not found' })
+    }
+    res.json({
+      id: updated.id,
+      health_score: updated.health_score,
+      previous_health_score: updated.previous_health_score,
+    })
+  } catch (err) {
+    console.error('Error refreshing health score:', err)
+    res.status(500).json({ error: 'Failed to refresh health score' })
+  }
+})
+
+// DELETE /api/fields/:id — delete a field belonging to the authenticated user
+router.delete('/:id', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const deleted = await deleteField(req.user!.id, req.params.id)
+    if (!deleted) {
+      return res.status(404).json({ error: 'Field not found' })
+    }
+    res.json({ message: 'Field deleted' })
+  } catch (err) {
+    console.error('Error deleting field:', err)
+    res.status(500).json({ error: 'Failed to delete field' })
+  }
+})
+
+export default router

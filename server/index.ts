@@ -7,6 +7,9 @@ import analyzeRouter from './routes/analyze.js';
 import chatRouter from './routes/chat.js';
 import weatherRouter from './routes/weather.js';
 import authRouter from './routes/auth.js';
+import fieldsRouter from './routes/fields.js';
+import insightsRouter from './routes/insights.js';
+import settingsRouter from './routes/settings.js';
 import { initDB, getScans } from './db.js';
 import { requireAuth, AuthedRequest } from './middleware/auth.js';
 
@@ -40,10 +43,18 @@ app.use('/api/analyze', analyzeRouter);
 app.use('/api/weather', weatherRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/chat', chatRouter);
+app.use('/api/fields', fieldsRouter);
+app.use('/api/insights', insightsRouter);
+app.use('/api/settings', settingsRouter);
 
 app.get('/api/scans', requireAuth, async (req: AuthedRequest, res) => {
   try {
-    const scans = await getScans(req.user!.id);
+    const fieldId = typeof req.query.fieldId === 'string' && req.query.fieldId.trim()
+      ? req.query.fieldId.trim()
+      : undefined
+    const limitRaw = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : NaN
+    const limit = !isNaN(limitRaw) && limitRaw > 0 ? limitRaw : undefined
+    const scans = await getScans(req.user!.id, { fieldId, limit });
     res.json(scans);
   } catch (err) {
     console.error('Error fetching scans:', err);

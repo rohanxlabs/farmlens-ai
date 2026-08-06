@@ -2,9 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Legacy dark theme — applied only on the /scan and Landing routes which
+   still use the dark glassmorphic design. New pages (bg-paper) override this
+   at the element level, so this body rule no longer governs them. */
 body {
-  background-color: #0A0F0A;
-  color: #F0FDF4;
+  background-color: #F1EDE3; /* paper — matches the new default page background */
+  color: #2C2A1F;            /* ink — matches the new default text color */
 }
 
 /* Keyboard focus ring — visible for keyboard users, hidden for mouse/touch */

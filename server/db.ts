@@ -72,6 +72,106 @@ export async function initDB() {
   // ── Step 6: enforce NOT NULL on user_id ────────────────────────────────────
   await pool.query(`ALTER TABLE scans ALTER COLUMN user_id SET NOT NULL`)
 
+  // ── Step 7: ensure fields table exists ────────────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS fields (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      crop TEXT NOT NULL,
+      acreage NUMERIC,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `)
+
+  // ── Step 8: add field_id column to scans if missing (nullable) ────────────
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'scans' AND column_name = 'field_id'
+      ) THEN
+        ALTER TABLE scans ADD COLUMN field_id UUID;
+      END IF;
+    END
+    $$
+  `)
+
+  // ── Step 9: add FK constraint scans.field_id → fields.id if not exists ────
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE constraint_name = 'scans_field_id_fkey'
+          AND table_name = 'scans'
+      ) THEN
+        ALTER TABLE scans
+          ADD CONSTRAINT scans_field_id_fkey
+          FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE SET NULL;
+      END IF;
+    END
+    $$
+  `)
+
+  // ── Step 10: add health_score column to fields if missing ─────────────────
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'fields' AND column_name = 'health_score'
+      ) THEN
+        ALTER TABLE fields ADD COLUMN health_score NUMERIC DEFAULT 80;
+      END IF;
+    END
+    $$
+  `)
+
+  // ── Step 11: add previous_health_score column to fields if missing ────────
+  // Stored alongside health_score so the insight engine can detect drops
+  // without needing to query historical snapshots.
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'fields' AND column_name = 'previous_health_score'
+      ) THEN
+        ALTER TABLE fields ADD COLUMN previous_health_score NUMERIC;
+      END IF;
+    END
+    $$
+  `)
+
+  // ── Step 12: ensure insights table exists ─────────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS insights (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      field_id UUID REFERENCES fields(id) ON DELETE SET NULL,
+      type TEXT NOT NULL,
+      message TEXT NOT NULL,
+      why_text TEXT NOT NULL,
+      signals TEXT[] NOT NULL DEFAULT '{}',
+      confidence INTEGER NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    )
+  `)
+
+  // ── Step 13: ensure user_settings table exists ────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_settings (
+      user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      disease_alerts BOOLEAN DEFAULT true,
+      weather_warnings BOOLEAN DEFAULT true,
+      irrigation_reminders BOOLEAN DEFAULT false,
+      units TEXT DEFAULT 'metric',
+      language TEXT DEFAULT 'en'
+    )
+  `)
+
   console.log('✅ Database initialized')
 }
 
@@ -88,13 +188,14 @@ export async function saveScan(
       schedule: string
     }
     description: string
-  }
+  },
+  fieldId?: string
 ) {
   const { rows } = await pool.query(
     `INSERT INTO scans (
       user_id, disease, confidence, severity, affected_area,
-      pesticide, dosage, schedule, description
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      pesticide, dosage, schedule, description, field_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     RETURNING *`,
     [
       userId,
@@ -105,19 +206,34 @@ export async function saveScan(
       result.treatment.pesticide,
       result.treatment.dosage,
       result.treatment.schedule,
-      result.description
+      result.description,
+      fieldId ?? null
     ]
   )
   return rows[0]
 }
 
-export async function getScans(userId: string) {
+export async function getScans(
+  userId: string,
+  { fieldId, limit }: { fieldId?: string; limit?: number } = {}
+) {
+  const effectiveLimit = limit ?? 10
+  if (fieldId) {
+    const { rows } = await pool.query(
+      `SELECT * FROM scans
+       WHERE user_id = $1 AND field_id = $2
+       ORDER BY created_at DESC
+       LIMIT $3`,
+      [userId, fieldId, effectiveLimit]
+    )
+    return rows
+  }
   const { rows } = await pool.query(
     `SELECT * FROM scans
      WHERE user_id = $1
      ORDER BY created_at DESC
-     LIMIT 10`,
-    [userId]
+     LIMIT $2`,
+    [userId, effectiveLimit]
   )
   return rows
 }

@@ -56,8 +56,12 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
     const result = await analyzeImage(processedBuffer, 'image/jpeg');
 
     // Try to save scan to DB (don't block response)
+    // fieldId is optional — sent as a FormData text field alongside the image
+    const fieldId = typeof req.body.fieldId === 'string' && req.body.fieldId.trim()
+      ? req.body.fieldId.trim()
+      : undefined
     try {
-      await saveScan(req.user!.id, result);
+      await saveScan(req.user!.id, result, fieldId);
       console.log('✅ Scan saved to database');
     } catch (err) {
       console.error('Failed to save scan:', err);

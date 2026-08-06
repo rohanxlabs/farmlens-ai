@@ -1,0 +1,77 @@
+import { Router } from 'express'
+import { requireAuth, AuthedRequest } from '../middleware/auth'
+import { getFields } from '../services/fieldRepository'
+import { getScans } from '../db'
+import { fetchWeather } from '../services/weather'
+import { generateInsights } from '../services/insightEngine'
+import { saveInsights, getInsights } from '../services/insightRepository'
+
+const router = Router()
+
+// POST /api/insights/generate
+// Fetches current fields, recent scans, and weather for the user,
+// runs the deterministic rule engine, persists the results, and returns them.
+// Weather defaults to a neutral/low-risk set if no lat/lon are provided,
+// or if the weather fetch fails — rules that require real weather simply won't fire.
+router.post('/generate', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const userId = req.user!.id
+
+    // Load fields + all recent scans (up to 200 so rule engine has enough history)
+    const [fields, scans] = await Promise.all([
+      getFields(userId),
+      getScans(userId, { limit: 200 }),
+    ])
+
+    // Weather: use lat/lon from request body if provided, otherwise use a
+    // neutral default that won't trigger weather-dependent rules.
+    let weather = {
+      temperature: 25,
+      feelsLike: 25,
+      humidity: 45,
+      windSpeed: 10,
+      precipitationProbability: 0,
+      weatherCode: 0,
+      isDay: true,
+    }
+    const { lat, lon } = req.body
+    if (typeof lat === 'number' && typeof lon === 'number') {
+      try {
+        weather = await fetchWeather(lat, lon)
+      } catch {
+        // Weather fetch failed — proceed with neutral defaults
+      }
+    }
+
+    const insights = generateInsights(fields, scans, weather)
+    await saveInsights(userId, insights)
+
+    // Return the freshly generated insights from the DB so created_at is accurate
+    const saved = await getInsights(userId, { limit: insights.length + 1 })
+    res.json(saved)
+  } catch (err) {
+    console.error('Error generating insights:', err)
+    res.status(500).json({ error: 'Failed to generate insights' })
+  }
+})
+
+// GET /api/insights
+// Returns saved insights for the authenticated user, newest-first.
+// Optional ?fieldId= to filter by field. Optional ?limit= (default 50).
+router.get('/', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const fieldId = typeof req.query.fieldId === 'string' && req.query.fieldId.trim()
+      ? req.query.fieldId.trim()
+      : undefined
+    const limitRaw = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : NaN
+    const limit = !isNaN(limitRaw) && limitRaw > 0 ? limitRaw : undefined
+
+    const insights = await getInsights(req.user!.id, { fieldId, limit })
+    res.json(insights)
+  } catch (err) {
+    console.error('Error fetching insights:', err)
+    res.status(500).json({ error: 'Failed to fetch insights' })
+  }
+})
+
+export default router
