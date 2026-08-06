@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { AnalysisResult } from '../components/ResultCard'
+import { authFetch } from '../lib/api'
 
 export interface Field {
   id: string
@@ -30,13 +31,18 @@ export function useScanAnalysis(initialFields: Field[] = []): UseScanAnalysisRes
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // When initialFields changes (parent fetches them), sync state
+  // When initialFields changes (parent fetches them), sync state.
+  // selectedFieldId is intentionally omitted: we only want to auto-select
+  // the first field when no field has been chosen yet. Including it in deps
+  // would reset a user's manual selection every time the field list re-renders.
+  // The condition `!selectedFieldId` makes this safe without the full dep.
   useEffect(() => {
     setFields(initialFields)
     if (!selectedFieldId && initialFields.length > 0) {
       setSelectedFieldId(initialFields[0].id)
     }
-  }, [initialFields]) // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialFields])
 
   const handleAnalyze = useCallback(async (file: File) => {
     setIsLoading(true)
@@ -50,10 +56,8 @@ export function useScanAnalysis(initialFields: Field[] = []): UseScanAnalysisRes
     }
 
     try {
-      const token = localStorage.getItem('farmlens_token')
-      const response = await fetch('/api/analyze', {
+      const response = await authFetch('/api/analyze', {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData,
       })
 

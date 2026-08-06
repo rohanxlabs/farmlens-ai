@@ -1,119 +1,60 @@
 import { useState, useEffect } from 'react'
 
-interface BeforeInstallPromptEvent 
-  extends Event {
+interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: string }>
 }
 
 export default function InstallPWA() {
-  const [installPrompt, setInstallPrompt] = 
-    useState<BeforeInstallPromptEvent | null>(null)
-  const [isInstalled, setIsInstalled] = 
-    useState(false)
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const [isInstalled, setIsInstalled] = useState(false)
 
   useEffect(() => {
     const handler = (e: Event) => {
       e.preventDefault()
-      setInstallPrompt(
-        e as BeforeInstallPromptEvent
-      )
+      setInstallPrompt(e as BeforeInstallPromptEvent)
     }
-    window.addEventListener(
-      'beforeinstallprompt', handler
-    )
-    
-    if (window.matchMedia(
-      '(display-mode: standalone)'
-    ).matches) {
+    window.addEventListener('beforeinstallprompt', handler)
+
+    if (window.matchMedia('(display-mode: standalone)').matches) {
       setIsInstalled(true)
     }
-    
-    return () => window.removeEventListener(
-      'beforeinstallprompt', handler
-    )
+
+    return () => window.removeEventListener('beforeinstallprompt', handler)
   }, [])
 
   const handleInstall = async () => {
     if (!installPrompt) return
     await installPrompt.prompt()
-    const { outcome } = await 
-      installPrompt.userChoice
+    const { outcome } = await installPrompt.userChoice
     if (outcome === 'accepted') {
       setIsInstalled(true)
       setInstallPrompt(null)
     }
   }
 
-  if (isInstalled || !installPrompt) 
-    return null
+  if (isInstalled || !installPrompt) return null
 
   return (
-    <div style={{
-      position: 'fixed',
-      bottom: '24px',
-      left: '50%',
-      transform: 'translateX(-50%)',
-      zIndex: 1000,
-      display: 'flex',
-      alignItems: 'center',
-      gap: '12px',
-      background: 'rgba(6,10,6,0.95)',
-      backdropFilter: 'blur(24px)',
-      WebkitBackdropFilter: 'blur(24px)',
-      border: '1px solid rgba(74,222,128,0.25)',
-      borderRadius: '16px',
-      padding: '14px 20px',
-      boxShadow: 
-        '0 8px 32px rgba(0,0,0,0.6), 0 0 0 1px rgba(74,222,128,0.1)',
-      whiteSpace: 'nowrap'
-    }}>
-      <span style={{ fontSize: '20px' }}>
-        🌿
-      </span>
+    // Floats above BottomNav — bottom-20 clears the 56 px nav bar + safe-area
+    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-paper-card border border-line rounded-2xl px-5 py-3.5 shadow-lg whitespace-nowrap">
+      <span className="text-xl" aria-hidden="true">🌿</span>
       <div>
-        <p style={{
-          color: '#F0FDF4',
-          fontSize: '13px',
-          fontWeight: 600,
-          margin: 0
-        }}>
-          Install FarmLens AI
-        </p>
-        <p style={{
-          color: 'rgba(240,253,244,0.4)',
-          fontSize: '11px',
-          margin: '2px 0 0'
-        }}>
-          Add to home screen for quick access
-        </p>
+        <p className="font-sans font-semibold text-sm text-ink leading-tight">Install FarmLens AI</p>
+        <p className="font-mono text-[10px] text-ink-soft mt-0.5">Add to home screen for quick access</p>
       </div>
       <button
+        type="button"
         onClick={handleInstall}
-        style={{
-          background: 'linear-gradient(135deg, rgba(74,222,128,0.2), rgba(34,197,94,0.1))',
-          border: '1px solid rgba(74,222,128,0.3)',
-          color: '#4ADE80',
-          padding: '8px 16px',
-          borderRadius: '10px',
-          fontSize: '13px',
-          fontWeight: 600,
-          cursor: 'pointer',
-          whiteSpace: 'nowrap'
-        }}
+        className="bg-moss text-paper-card font-sans font-semibold text-xs px-4 py-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
       >
         Install
       </button>
       <button
+        type="button"
         onClick={() => setInstallPrompt(null)}
-        style={{
-          background: 'transparent',
-          border: 'none',
-          color: 'rgba(240,253,244,0.3)',
-          cursor: 'pointer',
-          fontSize: '16px',
-          padding: '4px'
-        }}
+        aria-label="Dismiss install prompt"
+        className="font-mono text-ink-soft text-base leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss rounded"
       >
         ✕
       </button>

@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, StatBox, Pill, Chip } from '../components/ui'
+import { Card, StatBox, Pill, Chip, PageLoader } from '../components/ui'
+import { authFetch } from '../lib/api'
+import { formatDate, severityToPillVariant } from '../lib/scanUtils'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Field {
@@ -25,28 +27,9 @@ interface ScanRow {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-}
-
 /** Returns "Month YYYY" grouping key from an ISO date string */
 function monthGroup(iso: string) {
   return new Date(iso).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-}
-
-function severityToPillVariant(severity: string): 'low' | 'medium' | 'high' {
-  if (severity === 'High') return 'high'
-  if (severity === 'Medium') return 'medium'
-  return 'low'
 }
 
 type ResultFilter = 'All' | 'Alerts' | 'Healthy'
@@ -71,8 +54,8 @@ export default function ScanHistoryPage() {
   // ── Data fetch ──────────────────────────────────────────────────────────────
   useEffect(() => {
     Promise.all([
-      fetch('/api/fields', { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
-      fetch('/api/scans?limit=200', { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
+      authFetch('/api/fields').then(r => r.ok ? r.json() : []),
+      authFetch('/api/scans?limit=200').then(r => r.ok ? r.json() : []),
     ])
       .then(([f, s]) => {
         setFields(Array.isArray(f) ? f : [])
@@ -121,28 +104,15 @@ export default function ScanHistoryPage() {
     fields.find(f => f.id === id)?.name ?? null
 
   // ── Loading ─────────────────────────────────────────────────────────────────
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Loading…</p>
-      </div>
-    )
-  }
+  if (loading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Header ───────────────────────────────────────────────────── */}
         <div className="flex items-start justify-between">
           <div>
-            <button
-              type="button"
-              onClick={() => navigate('/dashboard')}
-              className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2 inline-flex items-center gap-1"
-            >
-              ← Dashboard
-            </button>
             <h1 className="font-display text-3xl font-semibold text-ink">Scan History</h1>
             <p className="font-sans text-sm text-ink-soft mt-1">
               All crop scans across your fields

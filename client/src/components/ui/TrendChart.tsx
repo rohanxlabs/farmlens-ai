@@ -1,3 +1,5 @@
+import { useId } from 'react'
+
 interface TrendChartProps {
   /** Primary data points — values to plot (e.g. health scores 0-100) */
   points: number[]
@@ -50,7 +52,7 @@ export default function TrendChart({
   const bottomY = height - pad
   const fillPath = `${primaryPath} ${lastX},${bottomY} ${firstX},${bottomY}`
 
-  const gradientId = `trendGrad${Math.random().toString(36).slice(2, 7)}`
+  const gradientId = useId().replace(/:/g, '')
 
   return (
     <div className={`relative ${className}`} style={{ height }}>

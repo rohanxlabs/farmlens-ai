@@ -1,14 +1,10 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, Chip } from '../components/ui'
+import { Card, Chip, Button, Input } from '../components/ui'
 import type { Field } from '../hooks/useScanAnalysis'
+import { authFetch } from '../lib/api'
 
 const CROP_OPTIONS = ['Tomato', 'Wheat', 'Cotton', 'Rice', 'Maize', 'Other'] as const
-
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
 
 export default function FieldSetup() {
   const navigate = useNavigate()
@@ -25,7 +21,7 @@ export default function FieldSetup() {
 
   const fetchFields = async () => {
     try {
-      const res = await fetch('/api/fields', { headers: authHeaders() })
+      const res = await authFetch('/api/fields')
       if (res.ok) {
         const data: Field[] = await res.json()
         setFields(data)
@@ -54,12 +50,9 @@ export default function FieldSetup() {
 
     setSubmitting(true)
     try {
-      const res = await fetch('/api/fields', {
+      const res = await authFetch('/api/fields', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders(),
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
           crop,
@@ -85,14 +78,11 @@ export default function FieldSetup() {
   }
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-10">
+    <div className="min-h-screen bg-paper px-5 py-10 pb-24">
       <div className="max-w-xl mx-auto space-y-8">
 
         {/* ── Header ────────────────────────────────────────────────────── */}
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2">
-            Step 1 of 2
-          </p>
           <h1 className="font-display text-4xl font-semibold text-ink leading-tight">
             Set up your fields
           </h1>
@@ -134,19 +124,14 @@ export default function FieldSetup() {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Name */}
-            <div>
-              <label htmlFor="field-name" className="block font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1.5">
-                Field name
-              </label>
-              <input
-                id="field-name"
-                type="text"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder="e.g. North Block"
-                className="w-full bg-paper border border-line rounded-xl px-4 py-2.5 font-sans text-sm text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
-              />
-            </div>
+            <Input
+              id="field-name"
+              label="Field name"
+              type="text"
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="e.g. North Block"
+            />
 
             {/* Crop selector */}
             <div>
@@ -168,21 +153,16 @@ export default function FieldSetup() {
             </div>
 
             {/* Acreage */}
-            <div>
-              <label htmlFor="field-acreage" className="block font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1.5">
-                Acreage <span className="normal-case">(optional)</span>
-              </label>
-              <input
-                id="field-acreage"
-                type="number"
-                min="0"
-                step="0.1"
-                value={acreage}
-                onChange={e => setAcreage(e.target.value)}
-                placeholder="e.g. 12.5"
-                className="w-full bg-paper border border-line rounded-xl px-4 py-2.5 font-sans text-sm text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
-              />
-            </div>
+            <Input
+              id="field-acreage"
+              label="Acreage (optional)"
+              type="number"
+              min="0"
+              step="0.1"
+              value={acreage}
+              onChange={e => setAcreage(e.target.value)}
+              placeholder="e.g. 12.5"
+            />
 
             {/* Error */}
             {formError && (
@@ -190,25 +170,22 @@ export default function FieldSetup() {
             )}
 
             {/* Submit */}
-            <button
+            <Button
               type="submit"
+              variant="primary"
+              fullWidth
               disabled={submitting}
-              className="w-full bg-moss text-paper-card font-sans font-semibold text-sm py-3 rounded-xl disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
             >
               {submitting ? 'Adding…' : '+ Add Field'}
-            </button>
+            </Button>
           </form>
         </Card>
 
         {/* ── Continue button ───────────────────────────────────────────── */}
         <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="font-sans font-semibold text-sm text-moss border border-moss rounded-xl px-6 py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
-          >
+          <Button variant="secondary" onClick={() => navigate('/dashboard')}>
             Continue to Dashboard →
-          </button>
+          </Button>
         </div>
 
       </div>

@@ -26,8 +26,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return
     }
 
+    // 8-second timeout so a hung server never leaves loading: true forever
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 8000)
+
     fetch('/api/auth/me', {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
     })
       .then(res => {
         if (!res.ok) throw new Error('Session expired')
@@ -35,7 +40,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .then(data => setUser(data.user))
       .catch(() => localStorage.removeItem('farmlens_token'))
-      .finally(() => setLoading(false))
+      .finally(() => {
+        clearTimeout(timeout)
+        setLoading(false)
+      })
   }, [])
 
   const signUpWithEmail = async (email: string, password: string) => {

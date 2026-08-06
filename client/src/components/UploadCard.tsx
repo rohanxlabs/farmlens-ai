@@ -20,12 +20,9 @@ export default function UploadCard({ onAnalyze }: UploadCardProps) {
   }, [previewUrl]);
 
   const handleFileSelect = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      return;
-    }
+    if (!file.type.startsWith('image/')) return;
     setSelectedFile(file);
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
+    setPreviewUrl(URL.createObjectURL(file));
   };
 
   const handleDragOver = (e: DragEvent) => {
@@ -42,74 +39,50 @@ export default function UploadCard({ onAnalyze }: UploadCardProps) {
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files[0];
-    if (file) {
-      handleFileSelect(file);
-    }
+    if (file) handleFileSelect(file);
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      handleFileSelect(file);
-    }
-  };
-
-  const handleAnalyzeClick = () => {
-    if (selectedFile) {
-      onAnalyze(selectedFile);
-    }
+    if (file) handleFileSelect(file);
   };
 
   const handleReset = () => {
     setSelectedFile(null);
-    // previewUrl revocation handled by useEffect cleanup above
     setPreviewUrl(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   return (
-    <div
-      className="w-full rounded-2xl border p-6"
-      style={{
-        backgroundColor: 'rgba(255,255,255,0.05)',
-        backdropFilter: 'blur(20px) saturate(180%)',
-        borderColor: 'rgba(255,255,255,0.08)',
-        boxShadow: '0 8px 32px rgba(0,0,0,0.4)'
-      }}
-    >
+    <div className="w-full bg-paper-card border border-line rounded-2xl p-5">
       {!previewUrl ? (
-        /* Drop zone wrapped in a label so clicking anywhere activates the file input */
         <label
           htmlFor="file-input"
           aria-label="Upload crop photo — drag and drop or click to browse"
-          className="border-2 border-dashed rounded-xl p-12 text-center cursor-pointer transition-all block"
-          style={{
-            borderColor: isDragging ? '#4ADE80' : 'rgba(255,255,255,0.15)',
-            backgroundColor: isDragging ? 'rgba(74,222,128,0.05)' : 'transparent'
-          }}
+          className={`
+            flex flex-col items-center justify-center border-2 border-dashed rounded-xl
+            p-10 text-center cursor-pointer transition-colors
+            ${isDragging
+              ? 'border-moss bg-moss-soft'
+              : 'border-line bg-paper hover:border-moss hover:bg-moss-soft/30'}
+          `}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          <div className="mb-4 text-5xl" aria-hidden="true">📸</div>
-          <h3 className="text-lg font-semibold mb-2" style={{ color: '#F0FDF4' }}>
+          <div className="text-4xl mb-3" aria-hidden="true">📸</div>
+          <p className="font-sans font-semibold text-sm text-ink mb-1">
             Drop your crop photo here
-          </h3>
-          <p className="text-sm mb-4" style={{ color: '#6B7280' }}>
+          </p>
+          <p className="font-sans text-xs text-ink-soft mb-4">
             or click to browse from your device
           </p>
-          <div
-            className="inline-block px-4 py-2 rounded-lg text-sm font-medium"
-            style={{
-              backgroundColor: 'rgba(74,222,128,0.15)',
-              color: '#4ADE80'
-            }}
+          <span
+            className="inline-block font-sans text-xs font-medium px-4 py-2 rounded-xl bg-moss-soft text-moss-deep border border-line"
             aria-hidden="true"
           >
-            Choose File
-          </div>
+            Choose file
+          </span>
           <input
             ref={fileInputRef}
             id="file-input"
@@ -122,34 +95,25 @@ export default function UploadCard({ onAnalyze }: UploadCardProps) {
         </label>
       ) : (
         <div>
-          <div className="relative rounded-xl overflow-hidden mb-4">
+          <div className="relative rounded-xl overflow-hidden mb-4 border border-line">
             <img
               src={previewUrl}
               alt="Crop preview"
-              className="w-full h-64 object-cover"
+              className="w-full h-56 object-cover"
             />
           </div>
           <div className="flex gap-3">
             <button
-              onClick={handleAnalyzeClick}
-              className="flex-1 py-3 px-6 rounded-lg font-semibold transition-all"
+              onClick={() => selectedFile && onAnalyze(selectedFile)}
+              className="flex-1 bg-moss text-paper-card font-sans font-semibold text-sm py-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
               aria-label="Analyze crop for diseases"
-              style={{
-                backgroundColor: '#4ADE80',
-                color: '#0A0F0A'
-              }}
             >
               🔬 Analyze Crop
             </button>
             <button
               onClick={handleReset}
-              className="py-3 px-6 rounded-lg font-medium transition-all border"
+              className="font-sans text-sm font-medium px-5 py-3 rounded-xl border border-line text-ink-soft bg-paper hover:bg-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
               aria-label="Remove selected image and reset"
-              style={{
-                backgroundColor: 'rgba(255,255,255,0.05)',
-                borderColor: 'rgba(255,255,255,0.15)',
-                color: '#F0FDF4'
-              }}
             >
               Reset
             </button>

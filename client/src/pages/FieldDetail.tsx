@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Card, StatBox, Pill, SignalChip, TrendChart } from '../components/ui'
+import { Card, StatBox, Pill, SignalChip, TrendChart, PageLoader } from '../components/ui'
+import { authFetch } from '../lib/api'
+import { formatDate, severityToPillVariant } from '../lib/scanUtils'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Field {
@@ -26,27 +28,8 @@ interface ScanRow {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-}
-
 function daysSince(iso: string): number {
   return Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000)
-}
-
-function severityToPillVariant(severity: string): 'low' | 'medium' | 'high' {
-  if (severity === 'High') return 'high'
-  if (severity === 'Medium') return 'medium'
-  return 'low'
 }
 
 // ── Component ──────────────────────────────────────────────────────────────────
@@ -68,8 +51,8 @@ export default function FieldDetail() {
     if (!id) return
 
     Promise.all([
-      fetch(`/api/fields/${id}`, { headers: authHeaders() }),
-      fetch(`/api/scans?fieldId=${id}&limit=30`, { headers: authHeaders() }),
+      authFetch(`/api/fields/${id}`),
+      authFetch(`/api/scans?fieldId=${id}&limit=30`),
     ])
       .then(async ([fieldRes, scansRes]) => {
         if (fieldRes.status === 404) {
@@ -96,13 +79,7 @@ export default function FieldDetail() {
   const daysSinceScan   = latestScan ? daysSince(latestScan.created_at) : null
 
   // ── Loading / error states ────────────────────────────────────────────────
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Loading…</p>
-      </div>
-    )
-  }
+  if (loading) return <PageLoader />
 
   if (notFound || !field) {
     return (
@@ -120,7 +97,7 @@ export default function FieldDetail() {
   }
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Back + header ────────────────────────────────────────────── */}

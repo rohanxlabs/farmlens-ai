@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { Card, StatBox, Toggle } from '../components/ui'
+import { Card, StatBox, Toggle, PageLoader, Button } from '../components/ui'
+import { authFetch } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface UserSettings {
@@ -22,12 +23,6 @@ interface ScanRow {
   id: number
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function Profile() {
   const { user, signOut } = useAuth()
@@ -42,9 +37,9 @@ export default function Profile() {
   // ── Load all data on mount ──────────────────────────────────────────────────
   useEffect(() => {
     Promise.all([
-      fetch('/api/settings', { headers: authHeaders() }).then(r => r.ok ? r.json() : null),
-      fetch('/api/fields',   { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
-      fetch('/api/scans?limit=200', { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
+      authFetch('/api/settings').then(r => r.ok ? r.json() : null),
+      authFetch('/api/fields').then(r => r.ok ? r.json() : []),
+      authFetch('/api/scans?limit=200').then(r => r.ok ? r.json() : []),
     ])
       .then(([s, f, sc]) => {
         setSettings(s)
@@ -62,9 +57,9 @@ export default function Profile() {
     setSettings(prev => prev ? { ...prev, [key]: value } : prev)
     setSavingKey(key)
     try {
-      const res = await fetch('/api/settings', {
+      const res = await authFetch('/api/settings', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [key]: value }),
       })
       if (res.ok) {
@@ -86,31 +81,18 @@ export default function Profile() {
   // ── Derived stats ──────────────────────────────────────────────────────────
   const fieldCount   = fields.length
   const scanCount    = scans.length
-  const totalAcreage = fields.reduce((sum, f) => sum + (f.acreage ?? 0), 0)
+  const totalAcreage = fields.reduce((sum, f) => sum + Number(f.acreage ?? 0), 0)
 
   const avatarLetter = (user?.email ?? 'F')[0].toUpperCase()
 
-  if (dataLoading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Loading…</p>
-      </div>
-    )
-  }
+  if (dataLoading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-xl mx-auto space-y-6">
 
         {/* ── Header ───────────────────────────────────────────────────── */}
         <div>
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-4 inline-flex items-center gap-1"
-          >
-            ← Dashboard
-          </button>
           <h1 className="font-display text-3xl font-semibold text-ink">Profile</h1>
         </div>
 
@@ -252,13 +234,9 @@ export default function Profile() {
         </Card>
 
         {/* ── Log out ──────────────────────────────────────────────────── */}
-        <button
-          type="button"
-          onClick={handleLogOut}
-          className="w-full border border-rust text-rust font-sans font-semibold text-sm py-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rust"
-        >
+        <Button variant="danger" fullWidth onClick={handleLogOut}>
           Log out
-        </button>
+        </Button>
 
         <footer className="text-center pt-2 pb-4">
           <p className="font-mono text-[10px] text-ink-soft">FarmLens AI</p>

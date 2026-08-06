@@ -1,17 +1,15 @@
 import { useState } from 'react';
-import WeatherCard from '../components/WeatherCard';
 import UploadCard from '../components/UploadCard';
 import ResultCard from '../components/ResultCard';
-import ScanHistory from '../components/ScanHistory';
 import ScanningLoader from '../components/ScanningLoader';
 import FarmAdvisor from '../components/FarmAdvisor';
 import type { AnalysisResult } from '../components/ResultCard';
+import { authFetch } from '../lib/api';
 
 export default function Home() {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [scanKey, setScanKey] = useState(0);
 
   const handleAnalyze = async (file: File) => {
     setIsLoading(true);
@@ -22,20 +20,15 @@ export default function Home() {
     formData.append('image', file);
 
     try {
-      const token = localStorage.getItem('farmlens_token');
-      const response = await fetch('/api/analyze', {
+      const response = await authFetch('/api/analyze', {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: formData
+        body: formData,
       });
 
-      if (!response.ok) {
-        throw new Error('Analysis failed. Please try again.');
-      }
+      if (!response.ok) throw new Error('Analysis failed. Please try again.');
 
       const data = await response.json();
       setResult(data);
-      setScanKey(prev => prev + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
@@ -52,7 +45,7 @@ export default function Home() {
       }}
     >
       <div className="max-w-[680px] mx-auto px-5 py-10">
-        {/* Header Section */}
+        {/* Header */}
         <div className="text-center mb-12">
           <div className="inline-flex items-center justify-center mb-4">
             <span
@@ -66,79 +59,42 @@ export default function Home() {
               🌿 AI-Powered Plant Pathology
             </span>
           </div>
-          <h1
-            className="text-5xl font-bold mb-4"
-            style={{ color: '#F0FDF4', letterSpacing: '-1px' }}
-          >
+          <h1 className="text-5xl font-bold mb-4" style={{ color: '#F0FDF4', letterSpacing: '-1px' }}>
             FarmLens AI
           </h1>
-          <p
-            className="text-base max-w-[480px] mx-auto"
-            style={{ color: '#6B7280' }}
-          >
+          <p className="text-base max-w-[480px] mx-auto" style={{ color: '#6B7280' }}>
             Upload a crop photo and get instant AI-powered disease diagnosis and treatment plan
           </p>
         </div>
 
-        {/* Upload Card */}
-        <WeatherCard />
+        {/* Upload */}
         <UploadCard onAnalyze={handleAnalyze} />
 
-        {/* Loading State */}
+        {/* Loading */}
         {isLoading && <ScanningLoader />}
 
-        {/* Error State */}
+        {/* Error */}
         {error && (
           <div
             className="w-full rounded-2xl border p-6 mt-6"
-            style={{
-              backgroundColor: 'rgba(239,68,68,0.08)',
-              borderColor: 'rgba(239,68,68,0.2)'
-            }}
+            style={{ backgroundColor: 'rgba(239,68,68,0.08)', borderColor: 'rgba(239,68,68,0.2)' }}
           >
-            <p className="font-semibold mb-1" style={{ color: '#EF4444' }}>
-              {error}
-            </p>
-            <p className="text-sm" style={{ color: '#6B7280' }}>
-              Please try uploading a different image
-            </p>
+            <p className="font-semibold mb-1" style={{ color: '#EF4444' }}>{error}</p>
+            <p className="text-sm" style={{ color: '#6B7280' }}>Please try uploading a different image</p>
           </div>
         )}
 
-        {/* Result Card */}
-        {result && (
-          <div className="mt-6">
-            <ResultCard result={result} />
-          </div>
-        )}
+        {/* Result */}
+        {result && <div className="mt-6"><ResultCard result={result} /></div>}
 
         {/* Divider */}
-        <div
-          className="h-px my-10"
-          style={{
-            background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent)'
-          }}
-        />
-
-        {/* Scan History */}
-        <ScanHistory key={scanKey} />
-
-        {/* Divider */}
-        <div
-          className="h-px my-10"
-          style={{
-            background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent)'
-          }}
-        />
+        <div className="h-px my-10" style={{ background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent)' }} />
 
         <FarmAdvisor />
 
         {/* Footer */}
         <div className="text-center mt-15">
-          <p
-            className="text-xs"
-            style={{ color: 'rgba(107,114,128,0.6)' }}
-          >
+          <p className="text-xs" style={{ color: 'rgba(107,114,128,0.6)' }}>
             Powered by OpenRouter · Built by Eren
           </p>
         </div>

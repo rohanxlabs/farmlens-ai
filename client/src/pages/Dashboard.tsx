@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { Card, StatBox, Pill, Chip, SignalChip, TrendChart } from '../components/ui'
+import { Card, StatBox, Pill, Chip, SignalChip, TrendChart, PageLoader } from '../components/ui'
 import UploadCard from '../components/UploadCard'
 import ScanningLoader from '../components/ScanningLoader'
 import ResultCard from '../components/ResultCard'
 import { useScanAnalysis } from '../hooks/useScanAnalysis'
 import type { Field } from '../hooks/useScanAnalysis'
+import { authFetch } from '../lib/api'
+import { formatDate, severityToPillVariant } from '../lib/scanUtils'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface ScanRow {
@@ -20,11 +22,6 @@ interface ScanRow {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
 /**
  * Estimated health score: average confidence of "Healthy" scans
  * minus a discount for unhealthy scans. Clearly labelled "Estimated" in the UI.
@@ -42,20 +39,6 @@ function computeEstimatedHealth(scans: ScanRow[]): number | null {
     : 0
   const score = Math.max(0, Math.min(100, healthyAvg - unhealthyPenalty))
   return Math.round(score)
-}
-
-function severityToPillVariant(severity: string): 'low' | 'medium' | 'high' {
-  if (severity === 'High') return 'high'
-  if (severity === 'Medium') return 'medium'
-  return 'low'
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -83,8 +66,8 @@ export default function Dashboard() {
   // ── Load fields + scans on mount ─────────────────────────────────────────
   useEffect(() => {
     Promise.all([
-      fetch('/api/fields', { headers: authHeaders() }).then(r => r.json()),
-      fetch('/api/scans',  { headers: authHeaders() }).then(r => r.json()),
+      authFetch('/api/fields').then(r => r.json()),
+      authFetch('/api/scans').then(r => r.json()),
     ])
       .then(([f, s]) => {
         const fieldList: Field[] = Array.isArray(f) ? f : []
@@ -112,7 +95,7 @@ export default function Dashboard() {
   // Re-fetch scans after a successful analysis
   useEffect(() => {
     if (!result) return
-    fetch('/api/scans', { headers: authHeaders() })
+    authFetch('/api/scans')
       .then(r => r.ok ? r.json() : [])
       .then(s => setScans(Array.isArray(s) ? s : []))
       .catch(console.error)
@@ -131,16 +114,10 @@ export default function Dashboard() {
     greetingHour < 17 ? 'Good afternoon' : 'Good evening'
 
   // ── Loading state ─────────────────────────────────────────────────────────
-  if (dataLoading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Loading…</p>
-      </div>
-    )
-  }
+  if (dataLoading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Greeting header ─────────────────────────────────────────── */}

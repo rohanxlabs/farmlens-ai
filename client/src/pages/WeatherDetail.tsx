@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Card, SignalChip, TrendChart } from '../components/ui'
+import { Card, SignalChip, TrendChart, Button, Input } from '../components/ui'
 import { useWeatherLocation } from '../hooks/useWeatherLocation'
 import type { ForecastDay } from '../hooks/useWeatherLocation'
+import { authFetch } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Field {
@@ -13,11 +13,6 @@ interface Field {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
 function weatherEmoji(code: number, isDay = true): string {
   if (code === 0) return isDay ? '☀️' : '🌙'
   if (code <= 3)  return '⛅'
@@ -59,7 +54,6 @@ const RAIN_LEVEL_CLASSES = {
 
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function WeatherDetail() {
-  const navigate = useNavigate()
   const {
     weather, forecast, advisory, loading, error,
     cityQuery, setCityQuery, cityResults,
@@ -69,7 +63,7 @@ export default function WeatherDetail() {
   const [fields, setFields] = useState<Field[]>([])
 
   useEffect(() => {
-    fetch('/api/fields', { headers: authHeaders() })
+    authFetch('/api/fields')
       .then(r => r.ok ? r.json() : [])
       .then(data => setFields(Array.isArray(data) ? data : []))
       .catch(console.error)
@@ -79,18 +73,11 @@ export default function WeatherDetail() {
   const precipPoints: number[] = forecast.map(d => d.precipitationProbability)
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Header ───────────────────────────────────────────────────── */}
         <div>
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2 inline-flex items-center gap-1"
-          >
-            ← Dashboard
-          </button>
           <div className="flex items-start justify-between">
             <div>
               <h1 className="font-display text-3xl font-semibold text-ink">Weather</h1>
@@ -117,20 +104,22 @@ export default function WeatherDetail() {
               <p className="font-sans text-sm text-ink-soft mb-3">{error}</p>
             )}
             <div className="flex gap-2">
-              <input
+              <Input
                 value={cityQuery}
                 onChange={e => setCityQuery(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && handleCitySearch()}
                 placeholder="Search city…"
-                className="flex-1 bg-paper border border-line rounded-xl px-3 py-2 font-sans text-sm text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-sky"
+                accentSky
+                className="flex-1"
               />
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={handleCitySearch}
-                className="bg-sky text-paper-card font-sans font-semibold text-sm px-4 py-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-deep"
+                className="!bg-sky !text-paper-card focus-visible:!ring-sky-deep flex-shrink-0"
               >
                 Search
-              </button>
+              </Button>
             </div>
             {cityResults.length > 0 && (
               <div className="mt-2 space-y-1">

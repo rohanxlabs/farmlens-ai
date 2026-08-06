@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Card, Chip, SignalChip } from '../components/ui'
+import { Card, Chip, SignalChip, PageLoader } from '../components/ui'
+import { authFetch } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface InsightRow {
@@ -20,11 +20,6 @@ interface Field {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
 function insightIcon(type: InsightRow['type']) {
   if (type === 'warn')  return '⚠️'
   if (type === 'water') return '💧'
@@ -60,8 +55,6 @@ const TYPE_FILTER_MAP: Record<TypeFilter, InsightRow['type'] | null> = {
 
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function InsightsFeed() {
-  const navigate = useNavigate()
-
   const [insights, setInsights] = useState<InsightRow[]>([])
   const [fields,   setFields]   = useState<Field[]>([])
   const [loading,   setLoading]   = useState(true)
@@ -76,8 +69,8 @@ export default function InsightsFeed() {
   // ── Data fetch ──────────────────────────────────────────────────────────────
   const fetchAll = async () => {
     const [ins, flds] = await Promise.all([
-      fetch('/api/insights', { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
-      fetch('/api/fields',   { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
+      authFetch('/api/insights').then(r => r.ok ? r.json() : []),
+      authFetch('/api/fields').then(r => r.ok ? r.json() : []),
     ])
     setInsights(Array.isArray(ins)  ? ins  : [])
     setFields  (Array.isArray(flds) ? flds : [])
@@ -93,9 +86,9 @@ export default function InsightsFeed() {
       // POST without lat/lon — weather-neutral defaults will be used server-side;
       // if the user's browser can provide coords we could pass them, but that
       // requires a permissions prompt which is out of scope this tier.
-      await fetch('/api/insights/generate', {
+      await authFetch('/api/insights/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       })
       await fetchAll()
@@ -122,28 +115,15 @@ export default function InsightsFeed() {
     fields.find(f => f.id === id)?.name ?? null
 
   // ── Loading state ───────────────────────────────────────────────────────────
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Loading…</p>
-      </div>
-    )
-  }
+  if (loading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Header ───────────────────────────────────────────────────── */}
         <div className="flex items-start justify-between">
           <div>
-            <button
-              type="button"
-              onClick={() => navigate('/dashboard')}
-              className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2 inline-flex items-center gap-1"
-            >
-              ← Dashboard
-            </button>
             <h1 className="font-display text-3xl font-semibold text-ink">Insights</h1>
             <p className="font-sans text-sm text-ink-soft mt-1">
               Rule-based advisories derived from scans, field health, and weather

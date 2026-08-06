@@ -6,6 +6,9 @@ export default {
   ],
   theme: {
     extend: {
+      zIndex: {
+        60: '60',
+      },
       colors: {
         paper: '#F1EDE3',
         'paper-card': '#FBF8F0',

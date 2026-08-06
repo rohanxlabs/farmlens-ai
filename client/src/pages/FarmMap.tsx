@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Card, SignalChip } from '../components/ui'
+import { Card, SignalChip, PageLoader } from '../components/ui'
+import { authFetch } from '../lib/api'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface Field {
@@ -13,11 +14,6 @@ interface Field {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('farmlens_token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
 /**
  * Bucket a health_score into a display tier.
  * These thresholds are for simulated scores only — not real NDVI data.
@@ -64,7 +60,7 @@ export default function FarmMap() {
   const [refreshing, setRefreshing] = useState<string | null>(null)
 
   useEffect(() => {
-    fetch('/api/fields', { headers: authHeaders() })
+    authFetch('/api/fields')
       .then(r => r.ok ? r.json() : [])
       .then(data => setFields(Array.isArray(data) ? data : []))
       .catch(console.error)
@@ -74,9 +70,8 @@ export default function FarmMap() {
   const handleRefreshHealth = async (field: Field) => {
     setRefreshing(field.id)
     try {
-      const res = await fetch(`/api/fields/${field.id}/refresh-health`, {
+      const res = await authFetch(`/api/fields/${field.id}/refresh-health`, {
         method: 'POST',
-        headers: authHeaders(),
       })
       if (res.ok) {
         const updated = await res.json()
@@ -101,28 +96,15 @@ export default function FarmMap() {
     }
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Loading…</p>
-      </div>
-    )
-  }
+  if (loading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8">
+    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Header ───────────────────────────────────────────────────── */}
         <div className="flex items-start justify-between">
           <div>
-            <button
-              type="button"
-              onClick={() => navigate('/dashboard')}
-              className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-2 inline-flex items-center gap-1"
-            >
-              ← Dashboard
-            </button>
             <h1 className="font-display text-3xl font-semibold text-ink">Farm Map</h1>
             <p className="font-sans text-sm text-ink-soft mt-1">
               Field health overview — scores are simulated, not real satellite data
@@ -224,8 +206,8 @@ export default function FarmMap() {
             aria-hidden="true"
           />
 
-          {/* Sliding panel */}
-          <div className="fixed bottom-0 left-0 right-0 z-10 bg-paper-card border-t border-line rounded-t-3xl px-5 pt-5 pb-8 max-w-2xl mx-auto">
+          {/* Sliding panel — z-60 to sit above BottomNav (z-50) */}
+          <div className="fixed bottom-0 left-0 right-0 z-60 bg-paper-card border-t border-line rounded-t-3xl px-5 pt-5 pb-8 max-w-2xl mx-auto">
             <div className="flex items-start justify-between mb-4">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-1">
