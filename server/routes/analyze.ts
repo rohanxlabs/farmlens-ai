@@ -73,6 +73,10 @@ router.post('/', analyzeRateLimit, requireAuth, upload.single('image'), async (r
     if (error.message === 'INVALID_MIME_TYPE') {
       return res.status(400).json({ error: 'Only JPEG, PNG, WebP, or GIF images are accepted' });
     }
+    // All free vision models were rate-limited
+    if (error.rateLimited) {
+      return res.status(503).json({ error: error.message });
+    }
     console.error('Error analyzing image:', error);
     res.status(500).json({ error: 'Failed to analyze image' });
   }
