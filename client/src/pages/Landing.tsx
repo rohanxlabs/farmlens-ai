@@ -228,7 +228,7 @@ export default function Landing() {
           {[
             { value: '50+', label: 'Diseases Detected' },
             { value: '97%', label: 'Average Accuracy' },
-            { value: 'Free', label: 'No signup needed' }
+            { value: 'Free', label: 'Free account' }
           ].map(stat => (
             <div key={stat.label} style={{ textAlign: 'center' }}>
               <div style={{ fontSize: '36px', fontWeight: 800, color: '#4ADE80', lineHeight: 1 }}>
@@ -331,7 +331,7 @@ export default function Landing() {
       {/* FOOTER */}
       <footer style={{ borderTop: '1px solid rgba(255,255,255,0.06)', padding: '32px 24px', textAlign: 'center', position: 'relative', zIndex: 1 }}>
         <p style={{ color: 'rgba(240,253,244,0.25)', fontSize: '13px', margin: '0 0 8px' }}>
-          🌿 FarmLens AI — Built by Eren
+          🌿 FarmLens AI — Built by Rohan
         </p>
         <p style={{ color: 'rgba(240,253,244,0.15)', fontSize: '12px', margin: 0 }}>
           Powered by Groq · React · Express · Neon PostgreSQL

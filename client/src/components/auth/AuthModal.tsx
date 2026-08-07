@@ -79,6 +79,17 @@ export default function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps
         className="relative w-full sm:max-w-sm bg-paper rounded-t-[32px] sm:rounded-[28px] overflow-hidden"
         style={{ boxShadow: '0 -20px 60px rgba(0,0,0,.25)' }}
       >
+        {/* Close button — top-right corner */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full flex items-center justify-center text-white/70 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+          style={{ background: 'rgba(0,0,0,.25)' }}
+        >
+          ✕
+        </button>
+
         {/* Green gradient hero strip */}
         <div
           className="h-40 flex items-end justify-center pb-5"

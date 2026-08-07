@@ -1,6 +1,7 @@
 import { Outlet, Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import BottomNav from '../components/BottomNav'
+import PageLoader from '../components/ui/PageLoader'
 
 /**
  * Layout wrapper for all authenticated pages.
@@ -11,13 +12,7 @@ export default function AppShell() {
   const { user, loading } = useAuth()
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">
-          Loading…
-        </p>
-      </div>
-    )
+    return <PageLoader />
   }
 
   if (!user) {

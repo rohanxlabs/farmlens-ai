@@ -163,9 +163,13 @@ export default function InsightsFeed() {
           type="button"
           onClick={handleGenerate}
           disabled={generating}
-          className="font-mono text-[10.5px] uppercase tracking-widest text-moss font-semibold disabled:opacity-40 focus-visible:outline-none"
+          aria-label={generating ? 'Refreshing insights' : 'Refresh insights'}
+          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss disabled:opacity-40"
         >
-          {generating ? 'Refreshing…' : '↻ Refresh'}
+          {generating
+            ? <span className="font-mono text-[11px] text-ink-soft" style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>↻</span>
+            : <span className="font-mono text-[13px] text-moss">↻</span>
+          }
         </button>
       </div>
 

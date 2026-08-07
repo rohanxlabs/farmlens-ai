@@ -6,16 +6,18 @@ interface NavItem {
   href: string
   /**
    * Additional paths that should also illuminate this tab's active state.
+   * For the Scan tab this is intentionally absent — Scan is a transient action,
+   * not a destination, so it never owns an active state.
    */
   activePaths?: string[]
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: 'Home',     icon: '🏠', href: '/dashboard', activePaths: ['/field-setup', '/fields'] },
-  { label: 'Map',      icon: '🗺',  href: '/map' },
-  { label: 'Scan',     icon: '📸', href: '/dashboard', activePaths: [] },
-  { label: 'History',  icon: '📋', href: '/history' },
-  { label: 'Profile',  icon: '👤', href: '/profile' },
+  { label: 'Home',    icon: '🏠', href: '/dashboard', activePaths: ['/field-setup', '/fields'] },
+  { label: 'Map',     icon: '🗺',  href: '/map' },
+  { label: 'Scan',    icon: '📸', href: '' },   // action-only — no active destination
+  { label: 'Chat',    icon: '🤖', href: '/chat' },
+  { label: 'Profile', icon: '👤', href: '/profile' },
 ]
 
 /** Authenticated-only persistent bottom navigation bar. */
@@ -24,6 +26,7 @@ export default function BottomNav() {
   const navigate = useNavigate()
 
   const isActive = (item: NavItem): boolean => {
+    if (!item.href) return false          // Scan is never "active"
     if (location.pathname === item.href) return true
     if (item.activePaths) {
       return item.activePaths.some(p => p && location.pathname.startsWith(p))
@@ -33,7 +36,7 @@ export default function BottomNav() {
 
   const handleNav = (item: NavItem) => {
     if (item.label === 'Scan') {
-      // Navigate to dashboard and open scan capture directly
+      // Scan is a transient action — open the capture modal on dashboard
       navigate('/dashboard', { state: { openScan: true } })
     } else {
       navigate(item.href)

@@ -1,15 +1,14 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Suspense, lazy } from 'react'
 import { AuthProvider } from './context/AuthContext'
 import AppShell from './layouts/AppShell'
 import Landing from './pages/Landing'
-import ProtectedRoute from './components/auth/ProtectedRoute'
 import PageLoader from './components/ui/PageLoader'
 import InstallPWA from './components/InstallPWA'
 
 // ── Lazy-loaded pages ────────────────────────────────────────────────────────
 const ResetPassword  = lazy(() => import('./pages/ResetPassword'))
-const Home           = lazy(() => import('./pages/Home'))
+const ChatPage       = lazy(() => import('./pages/ChatPage'))
 const FieldSetup     = lazy(() => import('./pages/FieldSetup'))
 const Dashboard      = lazy(() => import('./pages/Dashboard'))
 const FieldDetail    = lazy(() => import('./pages/FieldDetail'))
@@ -19,7 +18,7 @@ const InsightsFeed   = lazy(() => import('./pages/InsightsFeed'))
 const WeatherDetail  = lazy(() => import('./pages/WeatherDetail'))
 const Profile        = lazy(() => import('./pages/Profile'))
 
-// Only bundled in development builds
+// Only bundled in development builds (Home/scan legacy page no longer used)
 const UIPreview = import.meta.env.DEV
   ? lazy(() => import('./pages/UIPreview'))
   : null
@@ -53,6 +52,9 @@ export default function App() {
             }
           />
 
+          {/* Legacy /scan → redirect to dashboard with scan modal open */}
+          <Route path="/scan" element={<Navigate to="/dashboard?openScan=1" replace />} />
+
           {/* Design system preview — development only */}
           {UIPreview && (
             <Route
@@ -64,18 +66,6 @@ export default function App() {
               }
             />
           )}
-
-          {/* Legacy scan route — no nav bar (dark theme page) */}
-          <Route
-            path="/scan"
-            element={
-              <ProtectedRoute>
-                <Suspense fallback={<PageLoader />}>
-                  <Home />
-                </Suspense>
-              </ProtectedRoute>
-            }
-          />
 
           {/* Authenticated routes — AppShell handles the auth guard + BottomNav */}
           <Route
@@ -92,6 +82,7 @@ export default function App() {
             <Route path="/map"          element={<FarmMap />} />
             <Route path="/insights"     element={<InsightsFeed />} />
             <Route path="/weather"      element={<WeatherDetail />} />
+            <Route path="/chat"         element={<ChatPage />} />
             <Route path="/profile"      element={<Profile />} />
           </Route>
 

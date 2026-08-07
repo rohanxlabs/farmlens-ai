@@ -10,7 +10,7 @@ const CROP_OPTIONS: { label: string; emoji: string }[] = [
   { label: 'Cotton',  emoji: '🌱' },
   { label: 'Rice',    emoji: '🌾' },
   { label: 'Maize',   emoji: '🌽' },
-  { label: 'Other',   emoji: '➕' },
+  { label: 'Other',   emoji: '➕' },   // selecting this reveals a free-text input
 ]
 
 // ── Step indicator (3 dots, first 2 filled = account created, now setting up fields)
@@ -23,9 +23,11 @@ export default function FieldSetup() {
   const [loadingFields, setLoadingFields] = useState(true)
   const [name,          setName]          = useState('')
   const [crop,          setCrop]          = useState('')
+  const [customCrop,    setCustomCrop]    = useState('')
   const [acreage,       setAcreage]       = useState('')
   const [submitting,    setSubmitting]    = useState(false)
   const [formError,     setFormError]     = useState<string | null>(null)
+  const [deletingId,    setDeletingId]    = useState<string | null>(null)
 
   const fetchFields = async () => {
     try {
@@ -44,8 +46,10 @@ export default function FieldSetup() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setFormError(null)
-    if (!name.trim()) { setFormError('Field name is required.'); return }
-    if (!crop)        { setFormError('Please select a crop.'); return }
+    const resolvedCrop = crop === 'Other' ? customCrop.trim() : crop
+    if (!name.trim())     { setFormError('Field name is required.'); return }
+    if (!crop)            { setFormError('Please select a crop.'); return }
+    if (crop === 'Other' && !customCrop.trim()) { setFormError('Please enter your crop name.'); return }
     setSubmitting(true)
     try {
       const res = await authFetch('/api/fields', {
@@ -53,7 +57,7 @@ export default function FieldSetup() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
-          crop,
+          crop: resolvedCrop,
           acreage: acreage ? parseFloat(acreage) : null,
         }),
       })
@@ -64,11 +68,26 @@ export default function FieldSetup() {
       await fetchFields()
       setName('')
       setCrop('')
+      setCustomCrop('')
       setAcreage('')
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Something went wrong')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleDelete = async (fieldId: string) => {
+    setDeletingId(fieldId)
+    try {
+      const res = await authFetch(`/api/fields/${fieldId}`, { method: 'DELETE' })
+      if (res.ok) {
+        setFields(prev => prev.filter(f => f.id !== fieldId))
+      }
+    } catch (err) {
+      console.error('Failed to delete field', err)
+    } finally {
+      setDeletingId(null)
     }
   }
 
@@ -116,7 +135,7 @@ export default function FieldSetup() {
             <button
               key={label}
               type="button"
-              onClick={() => setCrop(label)}
+              onClick={() => { setCrop(label); if (label !== 'Other') setCustomCrop('') }}
               className={`flex flex-col items-center py-3 px-2 rounded-xl border-[1.5px] text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss ${
                 crop === label
                   ? 'border-moss bg-moss-soft text-moss-deep'
@@ -128,6 +147,19 @@ export default function FieldSetup() {
             </button>
           ))}
         </div>
+
+        {/* Free-text input revealed when "Other" is selected */}
+        {crop === 'Other' && (
+          <input
+            type="text"
+            autoFocus
+            value={customCrop}
+            onChange={e => setCustomCrop(e.target.value)}
+            placeholder="e.g. Soybean, Sugarcane…"
+            maxLength={50}
+            className="w-full mt-2 bg-paper-card border border-moss rounded-xl px-4 py-3 font-sans text-[13px] text-ink placeholder:text-ink-soft focus:outline-none focus:ring-2 focus:ring-moss"
+          />
+        )}
 
         {/* Acreage */}
         <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mt-4 mb-1.5">
@@ -178,6 +210,15 @@ export default function FieldSetup() {
                     {f.crop}
                     {f.acreage != null ? ` · ${f.acreage} ac` : ''}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(f.id)}
+                    disabled={deletingId === f.id}
+                    aria-label={`Delete ${f.name}`}
+                    className="ml-1 w-6 h-6 rounded-full flex items-center justify-center text-ink-soft hover:text-rust hover:bg-rust-soft transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rust flex-shrink-0"
+                  >
+                    {deletingId === f.id ? '…' : '✕'}
+                  </button>
                 </div>
               ))}
             </div>

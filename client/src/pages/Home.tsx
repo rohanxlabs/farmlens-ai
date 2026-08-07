@@ -95,7 +95,7 @@ export default function Home() {
         {/* Footer */}
         <div className="text-center mt-15">
           <p className="text-xs" style={{ color: 'rgba(107,114,128,0.6)' }}>
-            Powered by OpenRouter · Built by Eren
+            Powered by OpenRouter · Built by Rohan
           </p>
         </div>
       </div>

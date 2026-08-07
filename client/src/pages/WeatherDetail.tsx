@@ -141,6 +141,9 @@ export default function WeatherDetail() {
     ? buildIrrigationCard(advisory.irrigationAdvice, forecast, weather.precipitationProbability)
     : null
 
+  // True once geolocation either succeeds or is denied/unsupported
+  const locationResolved = !loading
+
   return (
     <div className="min-h-screen bg-paper pb-24">
 
@@ -157,10 +160,29 @@ export default function WeatherDetail() {
         <h1 className="font-display text-[19px] font-semibold text-ink">Weather</h1>
       </div>
 
-      {/* ── City search ───────────────────────────────────────────────────── */}
+      {/* ── Loading spinner ───────────────────────────────────────────────── */}
+      {loading && (
+        <div className="px-5 mb-3">
+          <div className="bg-paper-card border border-line rounded-2xl p-6 text-center">
+            <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Locating…</p>
+          </div>
+        </div>
+      )}
+
+      {/* ── City search — always visible; autofocused when geo is denied ───── */}
       <div className="px-5 mb-3">
+        {/* Prompt shown only when location was denied and no weather loaded yet */}
+        {locationResolved && error && !weather && (
+          <div className="flex items-start gap-2 bg-sky-soft border border-sky/30 rounded-xl px-3 py-2.5 mb-2.5">
+            <span className="text-sky text-sm flex-shrink-0 mt-px">📍</span>
+            <p className="font-sans text-[12px] text-sky-deep leading-snug">
+              Location access denied. Enter your city below to see weather for your farm.
+            </p>
+          </div>
+        )}
         <div className="flex gap-2">
           <input
+            autoFocus={locationResolved && !!error && !weather}
             value={cityQuery}
             onChange={e => setCityQuery(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && handleCitySearch()}
@@ -191,20 +213,6 @@ export default function WeatherDetail() {
           </div>
         )}
       </div>
-
-      {/* ── Loading / error ────────────────────────────────────────────────── */}
-      {loading && (
-        <div className="px-5">
-          <div className="bg-paper-card border border-line rounded-2xl p-6 text-center">
-            <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Locating…</p>
-          </div>
-        </div>
-      )}
-      {error && !loading && !weather && (
-        <div className="px-5 mb-3">
-          <p className="font-sans text-sm text-ink-soft">{error}</p>
-        </div>
-      )}
 
       {weather && (
         <>

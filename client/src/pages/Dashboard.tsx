@@ -130,6 +130,9 @@ export default function Dashboard() {
   const [dataLoading, setDataLoading] = useState(true)
   const [lastSynced,  setLastSynced]  = useState<Date | null>(null)
 
+  // Welcome state — shown instead of a silent redirect when the user has no fields yet
+  const [showWelcome, setShowWelcome] = useState(false)
+
   // Scan capture state
   const [scanKey,      setScanKey]      = useState(0)
   const [showCapture,  setShowCapture]  = useState(false)
@@ -175,7 +178,7 @@ export default function Dashboard() {
       .then(([f, s, ins]) => {
         const fieldList: Field[] = Array.isArray(f) ? f : []
         if (fieldList.length === 0) {
-          navigate('/field-setup', { replace: true })
+          setShowWelcome(true)
           return
         }
         setFields(fieldList)
@@ -189,23 +192,23 @@ export default function Dashboard() {
     fetchWeather()
   }, [navigate, fetchWeather])
 
-  // ── Pre-select field + open capture from ?scanFieldId= or BottomNav state
+  // ── Pre-select field + open capture from ?scanFieldId=, ?openScan=1, or BottomNav state
   useEffect(() => {
+    if (dataLoading) return
     const scanFieldId = searchParams.get('scanFieldId')
-    if (scanFieldId && !dataLoading) {
-       
+    if (scanFieldId) {
       setSelectedFieldId(scanFieldId)
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- same
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: open capture in response to URL param
       setShowCapture(true)
       return
     }
-    // Scan tab in BottomNav passes { state: { openScan: true } }
+    // /scan redirect and BottomNav both land here with openScan signal
+    const openScanParam = searchParams.get('openScan')
     const locState = location.state as (Location['state'] & { openScan?: boolean }) | null
-    if (locState?.openScan && !dataLoading) {
-       
+    if (openScanParam === '1' || locState?.openScan) {
       setShowCapture(true)
-      // Clear the state so navigating back doesn't re-trigger
-      window.history.replaceState({}, '')
+      // Clear both the query param and location state so navigating back doesn't re-trigger
+      window.history.replaceState({}, '', '/dashboard')
     }
   }, [searchParams, location.state, dataLoading, setSelectedFieldId])
 
@@ -261,6 +264,51 @@ export default function Dashboard() {
   }
 
   if (dataLoading) return <PageLoader />
+
+  // ── Welcome screen — no fields yet, explain what to do ──────────────────────
+  if (showWelcome) {
+    return (
+      <div className="min-h-screen bg-paper flex flex-col items-center justify-center px-6 pb-24">
+        <div className="w-full max-w-sm space-y-6 text-center">
+          {/* Brand mark */}
+          <div className="flex flex-col items-center gap-3">
+            <div className="w-14 h-14 rounded-2xl bg-moss flex items-center justify-center shadow-md">
+              <span className="text-paper-card text-2xl font-bold leading-none">🌿</span>
+            </div>
+            <h1 className="font-display text-[24px] font-semibold text-ink">Welcome to FarmLens AI</h1>
+            <p className="font-sans text-sm text-ink-soft leading-relaxed">
+              Before we can track your crop health, you need to add at least one field.
+              Fields let us keep your scan history and health scores organised by plot.
+            </p>
+          </div>
+
+          {/* Steps preview */}
+          <div className="bg-paper-card border border-line rounded-2xl p-4 text-left space-y-3">
+            {[
+              { num: '1', text: 'Name your field (e.g. "North Block")' },
+              { num: '2', text: 'Pick your crop type' },
+              { num: '3', text: 'Scan your first crop photo' },
+            ].map(step => (
+              <div key={step.num} className="flex items-start gap-3">
+                <span className="w-5 h-5 rounded-full bg-moss-soft text-moss-deep font-mono text-[10px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
+                  {step.num}
+                </span>
+                <span className="font-sans text-[13px] text-ink">{step.text}</span>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => navigate('/field-setup')}
+            className="w-full bg-moss text-paper-card font-sans font-semibold text-[13.5px] py-3.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+          >
+            Set up my first field →
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-paper pb-24">
@@ -352,9 +400,13 @@ export default function Dashboard() {
           </div>
 
           {healthScore === null && (
-            <p className="font-sans text-xs text-paper/50 mt-1">
-              Refresh field health scores to see data
-            </p>
+            <button
+              type="button"
+              onClick={() => setShowCapture(true)}
+              className="mt-3 inline-flex items-center gap-1.5 font-sans text-xs font-semibold text-[#C9E6A8] underline underline-offset-2 focus-visible:outline-none"
+            >
+              📸 Scan your first crop to see your farm health score →
+            </button>
           )}
         </div>
       </div>
@@ -581,7 +633,7 @@ export default function Dashboard() {
 
             {/* Camera viewfinder (capture) or analyzing overlay */}
             {analyzing ? (
-              <ScanningLoader previewUrl={capturePreviewUrl} />
+              <ScanningLoader previewUrl={capturePreviewUrl ?? undefined} />
             ) : (
               <UploadCard
                 onAnalyze={handleAnalyzeWithPreview}

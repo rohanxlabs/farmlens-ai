@@ -21,7 +21,6 @@ interface LatestScan {
   created_at: string
 }
 
-type ViewMode = 'health' | 'risk'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 function healthBucket(score: number | null): 'healthy' | 'watch' | 'alert' {
@@ -29,18 +28,6 @@ function healthBucket(score: number | null): 'healthy' | 'watch' | 'alert' {
   if (score >= 80) return 'healthy'
   if (score >= 60) return 'watch'
   return 'alert'
-}
-
-/**
- * Risk bucket derived from the field's latest scan.
- * Returns 'alert' if the latest scan found disease, 'watch' if low severity,
- * 'healthy' if the last scan was Healthy. Falls back to 'watch' if no scan.
- */
-function riskBucket(scan: LatestScan | null): 'healthy' | 'watch' | 'alert' {
-  if (!scan) return 'watch'
-  if (scan.disease === 'Healthy') return 'healthy'
-  if (scan.severity === 'High') return 'alert'
-  return 'watch'
 }
 
 const CELL_COLOR = {
@@ -83,7 +70,6 @@ export default function FarmMap() {
   const [scanLoading,   setScanLoading]   = useState(false)
   const [refreshing,    setRefreshing]    = useState<string | null>(null)
   const [fieldFilter,   setFieldFilter]   = useState<string>('all') // 'all' | field.id
-  const [viewMode,      setViewMode]      = useState<ViewMode>('health')
 
   // ── Load fields ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -148,11 +134,6 @@ export default function FarmMap() {
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const farmName = user?.email?.split('@')[0] ?? 'Farm'
-  // For risk view on the grid: health_score < 60 → alert, < 80 → watch, else healthy
-  // This is the best we can do without fetching all latest scans upfront.
-  // When a field is selected we load the real latest scan and use that for the sheet.
-  const riskBucketFromScore = (score: number | null): 'healthy' | 'watch' | 'alert' =>
-    healthBucket(score) // identical thresholds — reuse
 
   const visibleFields = fieldFilter === 'all'
     ? fields
@@ -204,7 +185,7 @@ export default function FarmMap() {
 
         {/* Per-field chips — dot colour from real health bucket */}
         {fields.map(f => {
-          const b = viewMode === 'health' ? healthBucket(f.health_score) : 'watch'
+          const b = healthBucket(f.health_score)
           const active = fieldFilter === f.id
           return (
             <button
@@ -228,32 +209,10 @@ export default function FarmMap() {
         })}
       </div>
 
-      {/* ── Health / Risk toggle ──────────────────────────────────────────── */}
-      <div
-        className="absolute left-4 right-4 z-20 flex p-1 rounded-2xl"
-        style={{ top: 116, background: 'rgba(251,248,240,.95)', boxShadow: '0 4px 12px rgba(0,0,0,.15)' }}
-      >
-        {(['health', 'risk'] as ViewMode[]).map(mode => (
-          <button
-            key={mode}
-            type="button"
-            onClick={() => setViewMode(mode)}
-            className="flex-1 py-2 text-center font-mono text-[11px] font-semibold rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors"
-            style={
-              viewMode === mode
-                ? { background: '#41573A', color: '#FBF8F0' }
-                : { color: '#5C5847' }
-            }
-          >
-            {mode === 'health' ? 'Health view' : 'Risk view'}
-          </button>
-        ))}
-      </div>
-
       {/* ── Map canvas — scrollable field blocks ─────────────────────────── */}
       <div
         className="flex-1 overflow-y-auto scrollbar-hide px-4 pb-72"
-        style={{ paddingTop: 168 }}
+        style={{ paddingTop: 116 }}
       >
         {/* Schematic disclaimer — shown once at the top of the map */}
         {fields.length > 0 && (
@@ -282,11 +241,7 @@ export default function FarmMap() {
           </div>
         ) : (
           visibleFields.map(field => {
-            // Cell colour: health view uses scan-derived health_score; risk view uses same
-            // score-derived bucket for unselected fields (real scan risk loaded on select)
-            const bucket = viewMode === 'health'
-              ? healthBucket(field.health_score)
-              : riskBucketFromScore(field.health_score)
+            const bucket = healthBucket(field.health_score)
             const isSelected = selectedField?.id === field.id
 
             // Number of plot cells scales with acreage (min 6, max 18)
@@ -356,9 +311,7 @@ export default function FarmMap() {
 
       {/* ── Bottom sheet — shown when a field is selected ─────────────────── */}
       {selectedField && (() => {
-        const b = viewMode === 'health'
-          ? healthBucket(selectedField.health_score)
-          : riskBucket(latestScan)
+        const b = healthBucket(selectedField.health_score)
         const lastDays = latestScan ? daysSince(latestScan.created_at) : null
         const diseaseRisk = latestScan
           ? (latestScan.disease === 'Healthy' ? 'Low' : latestScan.severity === 'High' ? 'High' : 'Med')
