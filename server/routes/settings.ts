@@ -3,6 +3,7 @@ import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth'
 import { getSettings, updateSettings } from '../services/settingsRepository'
 import { ALLOWED_UNITS, ALLOWED_LANGUAGES } from '../services/validation'
+import logger from '../services/logger'
 
 const router = Router()
 
@@ -12,7 +13,7 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
     const settings = await getSettings(req.user!.id)
     res.json(settings)
   } catch (err) {
-    console.error('Error fetching settings:', (err as Error).message)
+    logger.error({ err }, 'Error fetching settings')
     res.status(500).json({ error: 'Failed to fetch settings' })
   }
 })
@@ -44,7 +45,7 @@ router.patch('/', requireAuth, async (req: AuthedRequest, res) => {
     const updated = await updateSettings(req.user!.id, req.body)
     res.json(updated)
   } catch (err) {
-    console.error('Error updating settings:', (err as Error).message)
+    logger.error({ err }, 'Error updating settings')
     res.status(500).json({ error: 'Failed to update settings' })
   }
 })

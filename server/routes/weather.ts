@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { fetchWeather, fetchForecast, searchCity } from '../services/weather'
 import { generateAdvisory } from '../services/farmAdvisory'
+import logger from '../services/logger'
 
 const router = Router()
 
@@ -11,6 +12,9 @@ router.get('/', async (req, res) => {
 
     if (isNaN(lat) || isNaN(lon)) {
       return res.status(400).json({ error: 'lat and lon query params are required' })
+    }
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return res.status(400).json({ error: 'lat must be -90..90 and lon must be -180..180' })
     }
 
     // fetchWeather is called first — if it throws we return 500 as before.
@@ -28,7 +32,7 @@ router.get('/', async (req, res) => {
 
     res.json({ weather, advisory, forecast })
   } catch (err) {
-    console.error('Weather fetch error:', err)
+    logger.error({ err }, 'Weather fetch error')
     res.status(500).json({ error: 'Failed to fetch weather data' })
   }
 })
@@ -38,13 +42,16 @@ router.get('/search', async (req, res) => {
     const query = req.query.city as string
 
     if (!query || query.trim().length < 2) {
-      return res.status(400).json({ error: 'city query param is required' })
+      return res.status(400).json({ error: 'city query param is required (min 2 characters)' })
+    }
+    if (query.length > 100) {
+      return res.status(400).json({ error: 'city query is too long (max 100 characters)' })
     }
 
     const results = await searchCity(query)
     res.json({ results })
   } catch (err) {
-    console.error('City search error:', err)
+    logger.error({ err }, 'City search error')
     res.status(500).json({ error: 'Failed to search city' })
   }
 })

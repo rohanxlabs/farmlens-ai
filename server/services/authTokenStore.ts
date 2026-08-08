@@ -5,6 +5,8 @@
  * the hashed token value (SHA-256), and an expiry timestamp.
  *
  * Using hashed storage means a DB leak doesn't expose usable tokens.
+ * The delete+insert is wrapped in a transaction so a crash between the two
+ * steps never leaves the user with no usable token.
  */
 
 import crypto from 'crypto'
@@ -24,6 +26,7 @@ function hash(token: string): string {
 /**
  * Creates a new one-time token, persists it, and returns the raw value.
  * Any previous tokens of the same type for this user are replaced.
+ * Wrapped in a transaction so the delete+insert is atomic.
  */
 export async function createAuthToken(
   userId: string,
@@ -33,17 +36,26 @@ export async function createAuthToken(
   const tokenHash = hash(rawToken)
   const expiresAt = new Date(Date.now() + TTL[type])
 
-  // Replace any existing token of the same type for this user
-  await pool.query(
-    `DELETE FROM auth_tokens WHERE user_id = $1 AND type = $2`,
-    [userId, type]
-  )
-
-  await pool.query(
-    `INSERT INTO auth_tokens (user_id, type, token_hash, expires_at)
-     VALUES ($1, $2, $3, $4)`,
-    [userId, type, tokenHash, expiresAt]
-  )
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    // Replace any existing token of the same type for this user
+    await client.query(
+      `DELETE FROM auth_tokens WHERE user_id = $1 AND type = $2`,
+      [userId, type]
+    )
+    await client.query(
+      `INSERT INTO auth_tokens (user_id, type, token_hash, expires_at)
+       VALUES ($1, $2, $3, $4)`,
+      [userId, type, tokenHash, expiresAt]
+    )
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK')
+    throw err
+  } finally {
+    client.release()
+  }
 
   return rawToken
 }

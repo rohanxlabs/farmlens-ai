@@ -10,6 +10,49 @@ interface State {
 }
 
 /**
+ * Reports an error to the configured error-reporting endpoint.
+ * When VITE_SENTRY_DSN is set, errors are sent to Sentry via their
+ * fetch-based transport so we have no @sentry/react dependency.
+ * When unset the function is a no-op — dev and unconfigured prod both work.
+ */
+function reportError(error: Error, context?: string): void {
+  const dsn = import.meta.env.VITE_SENTRY_DSN as string | undefined
+  if (!dsn) {
+    // No DSN — just log locally; no network call
+    return
+  }
+  // Lightweight Sentry envelope transport (no SDK dependency required)
+  try {
+    const { host, pathname } = new URL(dsn)
+    // DSN format: https://<key>@<host>/<project-id>
+    const projectId = pathname.replace('/', '')
+    const endpoint  = `https://${host}/api/${projectId}/envelope/`
+    const envelope  = JSON.stringify({
+      event_id: crypto.randomUUID(),
+      platform:  'javascript',
+      level:     'error',
+      exception: {
+        values: [{
+          type:       error.name,
+          value:      error.message,
+          stacktrace: { frames: [] },
+        }],
+      },
+      contexts: context ? { component: { name: context } } : undefined,
+    })
+    // Fire-and-forget — never block the UI on reporting
+    fetch(endpoint, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    envelope,
+      keepalive: true,
+    }).catch(() => { /* silent — error reporter must never throw */ })
+  } catch {
+    // DSN parse failure or anything else — stay silent
+  }
+}
+
+/**
  * Top-level React error boundary.
  * Catches render/lifecycle errors that would otherwise produce a blank screen.
  * Mounted once in main.tsx around <App />.
@@ -25,8 +68,8 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    // In production you'd send this to a monitoring service (Sentry, etc.)
     console.error('[ErrorBoundary]', error, info.componentStack)
+    reportError(error, info.componentStack ?? undefined)
   }
 
   render() {

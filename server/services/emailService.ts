@@ -13,6 +13,7 @@
  */
 
 import nodemailer from 'nodemailer'
+import logger from './logger'
 
 function getTransport() {
   const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env
@@ -76,11 +77,8 @@ async function deliver(
   const transport = getTransport()
 
   if (!transport) {
-    // Dev fallback — print to console so the flow is testable without SMTP
-    console.log('\n📧 [EmailService DEV — no SMTP configured]')
-    console.log(`   To:      ${to}`)
-    console.log(`   Subject: ${subject}`)
-    console.log(`   Body:    ${text}\n`)
+    // Dev fallback — log so the flow is testable without SMTP
+    logger.info({ to, subject, body: text }, 'EmailService DEV: no SMTP configured — email not sent')
     return
   }
 

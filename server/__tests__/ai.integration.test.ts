@@ -9,7 +9,7 @@ jest.mock('../db/pool', () => ({
 }))
 // ── Mock scanCache so tests don't depend on in-memory state ──────────────────
 jest.mock('../services/scanCache', () => ({
-  getCacheStats: jest.fn().mockReturnValue({ size: 5, maxEntries: 500, ttlHours: 24 })
+  getCacheStats: jest.fn().mockResolvedValue({ dbSize: 5, memSize: 0, maxMemEntries: 500, ttlHours: 24 })
 }))
 
 import { pool } from '../db/pool'
@@ -97,7 +97,7 @@ describe('GET /api/ai/stats', () => {
       .get('/api/ai/stats')
       .set('Authorization', authHeader)
 
-    expect(res.body.cache).toEqual({ size: 5, maxEntries: 500, ttlHours: 24 })
+    expect(res.body.cache).toEqual({ dbSize: 5, memSize: 0, maxMemEntries: 500, ttlHours: 24 })
   })
 
   it('returns 500 when the DB query fails', async () => {

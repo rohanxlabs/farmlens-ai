@@ -7,6 +7,10 @@ import { saveScan } from '../db';
 import { refreshHealthScore } from '../services/fieldRepository';
 import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth';
+import logger from '../services/logger';
+import { getRateLimitStore } from '../services/rateLimitStore';
+
+const rateLimitStore = getRateLimitStore();
 
 // 10 scan requests per IP per 15 minutes (unauthenticated layer)
 const analyzeRateLimit = rateLimit({
@@ -14,6 +18,7 @@ const analyzeRateLimit = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  store: rateLimitStore,
   message: { error: 'Too many scan requests — please wait before trying again.' }
 });
 
@@ -24,6 +29,7 @@ const analyzeUserRateLimit = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  store: rateLimitStore,
   keyGenerator: (req) => (req as AuthedRequest).user?.id ?? req.ip ?? 'unknown',
   // User ID is not an IP address — disable the IPv6 IP-based validation warning
   validate: { xForwardedForHeader: false, keyGeneratorIpFallback: false },
@@ -77,15 +83,15 @@ router.post('/', analyzeRateLimit, requireAuth, analyzeUserRateLimit, upload.sin
       : undefined
     try {
       await saveScan(req.user!.id, result, fieldId);
-      console.log('✅ Scan saved to database');
+      logger.info({ userId: req.user!.id, fieldId }, 'Scan saved to database');
       // Auto-refresh field health score from real scan data after every scan
       if (fieldId) {
-        refreshHealthScore(req.user!.id, fieldId).catch(e =>
-          console.error('Failed to refresh health score after scan:', e)
+        refreshHealthScore(req.user!.id, fieldId).catch(err =>
+          logger.error({ err, fieldId }, 'Failed to refresh health score after scan')
         );
       }
     } catch (err) {
-      console.error('Failed to save scan:', err);
+      logger.error({ err }, 'Failed to save scan');
     }
 
     res.json(result);
@@ -99,7 +105,7 @@ router.post('/', analyzeRateLimit, requireAuth, analyzeUserRateLimit, upload.sin
     if (err.rateLimited) {
       return res.status(503).json({ error: err.message });
     }
-    console.error('Error analyzing image:', error);
+    logger.error({ err: error }, 'Error analyzing image');
     res.status(500).json({ error: 'Failed to analyze image' });
   }
 });
@@ -118,7 +124,7 @@ router.use((err: { code?: string; message?: string }, _req: express.Request, res
   if (err.message && err.message.includes('Multipart')) {
     return res.status(400).json({ error: 'Invalid multipart request — include an image file' });
   }
-  console.error('Analyze route error:', err);
+  logger.error({ err }, 'Analyze route error');
   res.status(500).json({ error: 'Failed to analyze image' });
 });
 

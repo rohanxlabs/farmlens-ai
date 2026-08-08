@@ -10,6 +10,13 @@ yarn.lock
 
 # Build outputs
 dist/
+server/dist/
+
+# Eval artifacts (real farm photos + local run results should not be in the repo)
+server/eval/images/*
+!server/eval/images/.gitkeep
+server/eval/results/*
+!server/eval/results/.gitkeep
 build/
 client/dist/
 

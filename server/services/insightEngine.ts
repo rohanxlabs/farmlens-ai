@@ -134,9 +134,9 @@ export function generateInsights(
 
     insights.push({
       type: 'warn',
-      message: `${field.name}: satellite health score dropped by ${delta.toFixed(1)} points`,
-      whyText: `Health score changed from ${previous} → ${current} on the last refresh. A sustained drop may indicate emerging disease pressure, water stress, or soil degradation.`,
-      signals: ['🛰 Satellite health'],
+      message: `${field.name}: health score dropped by ${delta.toFixed(1)} points`,
+      whyText: `Health score changed from ${previous} → ${current} on the last scan-based refresh. A sustained drop may indicate emerging disease pressure, water stress, or soil degradation.`,
+      signals: ['📊 Scan-based health score'],
       confidence: Math.round(confidence),
       fieldId: field.id,
     })

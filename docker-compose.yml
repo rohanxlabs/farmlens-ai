@@ -1,0 +1,53 @@
+# docker-compose.yml — local development environment
+#
+# Usage:
+#   docker compose up          # start Postgres + server in watch mode
+#   docker compose up --build  # rebuild after dependency changes
+#
+# The server container uses tsx watch for hot-reload.
+# The React dev server (vite) runs on the host: cd client && npm run dev
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: farmlens
+      POSTGRES_PASSWORD: farmlens
+      POSTGRES_DB: farmlens
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U farmlens"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DATABASE_URL: postgresql://farmlens:farmlens@db:5432/farmlens
+      # Override these in a .env file at the project root:
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET:-dev-refresh-secret-change-in-production}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      CORS_ORIGIN: http://localhost:5173
+    volumes:
+      - ./server:/app/server
+      - /app/server/node_modules
+
+volumes:
+  postgres_data:

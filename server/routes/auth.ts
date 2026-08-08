@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { Router } from 'express'
+import rateLimit from 'express-rate-limit'
 import cookie from 'cookie'
 import { findUserByEmail, findUserById, createUser, markEmailVerified, updateUserPassword } from '../services/userRepository'
 import { hashPassword, comparePassword } from '../services/password'
@@ -15,8 +16,39 @@ import { createAuthToken, consumeAuthToken } from '../services/authTokenStore'
 import { sendVerificationEmail, sendPasswordResetEmail } from '../services/emailService'
 import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth'
+import logger from '../services/logger'
 
 const router = Router()
+
+// ── Auth endpoint rate limiters ─────────────────────────────────────────────
+// Prevents signup floods, password-reset email bombs, and verification spam.
+
+/** 10 signups per IP per hour */
+const signupRateLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many signup attempts — please try again later.' },
+})
+
+/** 5 password-reset requests per IP per 15 minutes */
+const forgotPasswordRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many reset requests — please try again later.' },
+})
+
+/** 5 resend-verification requests per IP per 15 minutes */
+const resendVerificationRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification requests — please try again later.' },
+})
 
 // ── Cookie helpers ──────────────────────────────────────────────────────────
 
@@ -56,15 +88,15 @@ function getRefreshCookie(req: Request): string | undefined {
 
 // ── POST /api/auth/signup ───────────────────────────────────────────────────
 
-router.post('/signup', async (req, res) => {
+router.post('/signup', signupRateLimit, async (req, res) => {
   try {
     const { email, password } = req.body
 
     if (!isValidEmail(email)) {
       return res.status(400).json({ error: 'A valid email address is required' })
     }
-    if (typeof password !== 'string' || password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' })
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be 8–128 characters' })
     }
 
     const existing = await findUserByEmail(email)
@@ -83,14 +115,14 @@ router.post('/signup', async (req, res) => {
     // Fire-and-forget email verification (don't block signup response)
     createAuthToken(user.id, 'email_verification')
       .then(token => sendVerificationEmail(user.email, token))
-      .catch(err => console.error('Failed to send verification email:', err))
+      .catch(err => logger.error({ err }, 'Failed to send verification email'))
 
     res.json({
       accessToken,
       user: { id: user.id, email: user.email, emailVerified: false },
     })
   } catch (err) {
-    console.error('Signup error:', (err as Error).message)
+    logger.error({ err }, 'Signup error')
     res.status(500).json({ error: 'Signup failed' })
   }
 })
@@ -111,8 +143,8 @@ router.post('/login', async (req, res) => {
     const normalised = email.trim().toLowerCase()
 
     // Brute-force lockout check
-    if (isLockedOut(normalised)) {
-      const remaining = Math.ceil(lockoutRemainingMs(normalised) / 60_000)
+    if (await isLockedOut(normalised)) {
+      const remaining = Math.ceil((await lockoutRemainingMs(normalised)) / 60_000)
       return res.status(429).json({
         error: `Account temporarily locked — too many failed attempts. Try again in ${remaining} minute${remaining !== 1 ? 's' : ''}.`,
       })
@@ -120,17 +152,17 @@ router.post('/login', async (req, res) => {
 
     const user = await findUserByEmail(normalised)
     if (!user) {
-      recordFailure(normalised)
+      await recordFailure(normalised)
       return res.status(401).json({ error: 'Invalid email or password' })
     }
 
     const valid = await comparePassword(password, user.password_hash)
     if (!valid) {
-      recordFailure(normalised)
+      await recordFailure(normalised)
       return res.status(401).json({ error: 'Invalid email or password' })
     }
 
-    resetFailures(normalised)
+    await resetFailures(normalised)
 
     const accessToken = createSessionToken({ id: user.id, email: user.email })
     const rawRefresh  = await createRefreshToken(user.id)
@@ -141,7 +173,7 @@ router.post('/login', async (req, res) => {
       user: { id: user.id, email: user.email, emailVerified: user.email_verified },
     })
   } catch (err) {
-    console.error('Login error:', (err as Error).message)
+    logger.error({ err }, 'Login error')
     res.status(500).json({ error: 'Login failed' })
   }
 })
@@ -182,7 +214,7 @@ router.post('/logout', requireAuth, async (req: AuthedRequest, res) => {
   try {
     await revokeAllRefreshTokens(req.user!.id)
   } catch (err) {
-    console.error('Logout revoke error:', (err as Error).message)
+    logger.error({ err }, 'Logout revoke error')
   }
   clearRefreshCookie(res)
   res.json({ message: 'Logged out' })
@@ -230,7 +262,7 @@ router.get('/verify-email', async (req, res) => {
     const appUrl = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '')
     return res.redirect(`${appUrl}/dashboard?emailVerified=1`)
   } catch (err) {
-    console.error('Email verification error:', (err as Error).message)
+    logger.error({ err }, 'Email verification error')
     res.status(500).json({ error: 'Verification failed' })
   }
 })
@@ -238,7 +270,7 @@ router.get('/verify-email', async (req, res) => {
 // ── POST /api/auth/resend-verification ────────────────────────────────────
 // Resend the verification email for an authenticated user who hasn't verified yet.
 
-router.post('/resend-verification', requireAuth, async (req: AuthedRequest, res) => {
+router.post('/resend-verification', requireAuth, resendVerificationRateLimit, async (req: AuthedRequest, res) => {
   try {
     const user = await findUserById(req.user!.id)
     if (!user) return res.status(404).json({ error: 'User not found' })
@@ -252,7 +284,7 @@ router.post('/resend-verification', requireAuth, async (req: AuthedRequest, res)
 
     res.json({ message: 'Verification email sent' })
   } catch (err) {
-    console.error('Resend verification error:', (err as Error).message)
+    logger.error({ err }, 'Resend verification error')
     res.status(500).json({ error: 'Failed to send verification email' })
   }
 })
@@ -261,7 +293,7 @@ router.post('/resend-verification', requireAuth, async (req: AuthedRequest, res)
 // Accepts an email address and sends a reset link. Always returns 200 to
 // prevent email enumeration (attacker can't tell if an address exists).
 
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', forgotPasswordRateLimit, async (req, res) => {
   const { email } = req.body
 
   // Validate format but always return the same success response
@@ -278,7 +310,7 @@ router.post('/forgot-password', async (req, res) => {
     // Consistent response regardless of whether the email exists
     res.json({ message: 'If an account with that email exists, a reset link has been sent.' })
   } catch (err) {
-    console.error('Forgot password error:', (err as Error).message)
+    logger.error({ err }, 'Forgot password error')
     res.status(500).json({ error: 'Failed to process reset request' })
   }
 })
@@ -292,8 +324,8 @@ router.post('/reset-password', async (req, res) => {
   if (typeof token !== 'string' || !token.trim()) {
     return res.status(400).json({ error: 'Reset token is required' })
   }
-  if (typeof password !== 'string' || password.length < 6) {
-    return res.status(400).json({ error: 'New password must be at least 6 characters' })
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: 'New password must be 8–128 characters' })
   }
 
   try {
@@ -311,7 +343,7 @@ router.post('/reset-password', async (req, res) => {
 
     res.json({ message: 'Password updated. Please log in with your new password.' })
   } catch (err) {
-    console.error('Reset password error:', (err as Error).message)
+    logger.error({ err }, 'Reset password error')
     res.status(500).json({ error: 'Failed to reset password' })
   }
 })

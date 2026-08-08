@@ -10,6 +10,8 @@ export interface AiCallEntry {
   errorMessage?: string
 }
 
+import logger from './logger'
+
 export function logAiCall(entry: AiCallEntry): void {
   pool
     .query(
@@ -25,5 +27,5 @@ export function logAiCall(entry: AiCallEntry): void {
         entry.errorMessage ?? null,
       ]
     )
-    .catch((err) => console.error('Failed to log AI call:', err))
+    .catch((err) => logger.error({ err }, 'Failed to log AI call'))
 }

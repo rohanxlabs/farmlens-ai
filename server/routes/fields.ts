@@ -3,6 +3,7 @@ import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth'
 import { createField, getFields, getField, refreshHealthScore, deleteField } from '../services/fieldRepository'
 import { FIELD_NAME_MAX, CROP_NAME_MAX } from '../services/validation'
+import logger from '../services/logger'
 
 const router = Router()
 
@@ -12,7 +13,7 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
     const fields = await getFields(req.user!.id)
     res.json(fields)
   } catch (err) {
-    console.error('Error fetching fields:', (err as Error).message)
+    logger.error({ err }, 'Error fetching fields')
     res.status(500).json({ error: 'Failed to fetch fields' })
   }
 })
@@ -48,7 +49,7 @@ router.post('/', requireAuth, async (req: AuthedRequest, res) => {
     })
     res.status(201).json(field)
   } catch (err) {
-    console.error('Error creating field:', (err as Error).message)
+    logger.error({ err }, 'Error creating field')
     res.status(500).json({ error: 'Failed to create field' })
   }
 })
@@ -62,14 +63,13 @@ router.get('/:id', requireAuth, async (req: AuthedRequest, res) => {
     }
     res.json(field)
   } catch (err) {
-    console.error('Error fetching field:', err)
+    logger.error({ err }, 'Error fetching field')
     res.status(500).json({ error: 'Failed to fetch field' })
   }
 })
 
-// POST /api/fields/:id/refresh-health — simulate a satellite health-score pass.
-// Nudges health_score by ±1–4, clamped 40–100. Stores previous value for insight engine.
-// PLACEHOLDER: replace with real satellite/NDVI integration in a future tier.
+// POST /api/fields/:id/refresh-health — recompute the field's health score from scan data.
+// Stores the previous value so the insight engine can detect drops between refreshes.
 router.post('/:id/refresh-health', requireAuth, async (req: AuthedRequest, res) => {
   try {
     const updated = await refreshHealthScore(req.user!.id, req.params.id)
@@ -82,7 +82,7 @@ router.post('/:id/refresh-health', requireAuth, async (req: AuthedRequest, res) 
       previous_health_score: updated.previous_health_score,
     })
   } catch (err) {
-    console.error('Error refreshing health score:', err)
+    logger.error({ err }, 'Error refreshing health score')
     res.status(500).json({ error: 'Failed to refresh health score' })
   }
 })
@@ -96,7 +96,7 @@ router.delete('/:id', requireAuth, async (req: AuthedRequest, res) => {
     }
     res.json({ message: 'Field deleted' })
   } catch (err) {
-    console.error('Error deleting field:', err)
+    logger.error({ err }, 'Error deleting field')
     res.status(500).json({ error: 'Failed to delete field' })
   }
 })

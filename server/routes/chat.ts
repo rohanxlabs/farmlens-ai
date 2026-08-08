@@ -4,6 +4,10 @@ import type { ChatMessage } from '../services/groq';
 import { chatCompletion } from '../services/groq'
 import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth'
+import logger from '../services/logger'
+import { getRateLimitStore } from '../services/rateLimitStore'
+
+const rateLimitStore = getRateLimitStore();
 
 // 20 chat requests per IP per 15 minutes (unauthenticated layer)
 const chatRateLimit = rateLimit({
@@ -11,6 +15,7 @@ const chatRateLimit = rateLimit({
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
+  store: rateLimitStore,
   message: { error: 'Too many chat requests — please wait before trying again.' }
 })
 
@@ -20,6 +25,7 @@ const chatUserRateLimit = rateLimit({
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
+  store: rateLimitStore,
   keyGenerator: (req) => (req as AuthedRequest).user?.id ?? req.ip ?? 'unknown',
   // User ID is not an IP address — disable the IPv6 IP-based validation warning
   validate: { xForwardedForHeader: false, keyGeneratorIpFallback: false },
@@ -71,7 +77,7 @@ Always give actionable advice.`
     const reply = await chatCompletion(messages)
     res.json({ reply })
   } catch (err) {
-    console.error('Chat error:', err)
+    logger.error({ err }, 'Chat error')
     res.status(500).json({ error: 'Chat failed' })
   }
 })

@@ -185,11 +185,11 @@ async function runEntry(
         model: aiCall?.model,
         latencyMs: aiCall?.latency_ms,
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       runResults.push({
         runIndex: i + 1,
         success: false,
-        error: err.message,
+        error: (err as Error).message,
       })
     }
   }
@@ -346,10 +346,10 @@ async function main(): Promise<void> {
   let manifest: ManifestEntry[]
   try {
     manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'))
-  } catch (err: any) {
-    console.error(`Could not read manifest.json: ${err.message}`)
-    process.exit(1)
-  }
+    } catch (err: unknown) {
+      console.error(`Could not read manifest.json: ${(err as Error).message}`)
+      process.exit(1)
+    }
 
   if (!Array.isArray(manifest) || manifest.length === 0) {
     console.log('No labeled images in manifest yet — see server/eval/README.md')

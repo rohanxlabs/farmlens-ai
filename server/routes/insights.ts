@@ -6,6 +6,7 @@ import { getScans } from '../db'
 import { fetchWeather } from '../services/weather'
 import { generateInsights } from '../services/insightEngine'
 import { saveInsights, getInsights } from '../services/insightRepository'
+import logger from '../services/logger'
 
 const router = Router()
 
@@ -51,7 +52,7 @@ router.post('/generate', requireAuth, async (req: AuthedRequest, res) => {
     const saved = await getInsights(userId, { limit: insights.length + 1 })
     res.json(saved)
   } catch (err) {
-    console.error('Error generating insights:', err)
+    logger.error({ err }, 'Error generating insights')
     res.status(500).json({ error: 'Failed to generate insights' })
   }
 })
@@ -70,7 +71,7 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
     const insights = await getInsights(req.user!.id, { fieldId, limit })
     res.json(insights)
   } catch (err) {
-    console.error('Error fetching insights:', err)
+    logger.error({ err }, 'Error fetching insights')
     res.status(500).json({ error: 'Failed to fetch insights' })
   }
 })

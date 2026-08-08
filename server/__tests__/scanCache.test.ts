@@ -1,5 +1,20 @@
+/**
+ * scanCache unit tests.
+ *
+ * The DB-backed functions fall back to the in-memory store when the pool
+ * throws. We mock the pool to control both success and failure paths.
+ */
+
+// ── Mock pool so DB calls are controlled ─────────────────────────────────────
+jest.mock('../db/pool', () => ({
+  pool: { query: jest.fn() }
+}))
+
+import { pool } from '../db/pool'
 import { hashImageBuffer, getCachedResult, setCachedResult, getCacheStats, clearCache } from '../services/scanCache'
 import type { DiseaseAnalysis } from '../schemas/diseaseAnalysis'
+
+const mockQuery = pool.query as jest.Mock
 
 const fakeResult: DiseaseAnalysis = {
   disease: 'Early Blight',
@@ -13,7 +28,12 @@ const fakeResult: DiseaseAnalysis = {
 const buf1 = Buffer.from('image-data-one')
 const buf2 = Buffer.from('image-data-two')
 
-beforeEach(() => clearCache())
+beforeEach(async () => {
+  mockQuery.mockReset()
+  // clearCache wipes memory store; DB query is mocked
+  mockQuery.mockResolvedValueOnce({ rows: [] }) // DELETE scan_cache
+  await clearCache()
+})
 
 describe('hashImageBuffer', () => {
   it('returns a 64-character hex string (SHA-256)', () => {
@@ -34,54 +54,70 @@ describe('hashImageBuffer', () => {
 })
 
 describe('getCachedResult / setCachedResult', () => {
-  it('returns null on a cold cache miss', () => {
-    expect(getCachedResult('nonexistent-hash')).toBeNull()
+  it('returns null on a cold DB miss', async () => {
+    // DB returns no rows, then a no-op DELETE for stale cleanup
+    mockQuery
+      .mockResolvedValueOnce({ rows: [] })  // SELECT
+      .mockResolvedValueOnce({ rows: [] })  // DELETE stale (no-op)
+    expect(await getCachedResult('nonexistent-hash')).toBeNull()
   })
 
-  it('returns the stored result immediately after setting', () => {
+  it('falls back to memory when DB throws on read', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('DB down'))
+    // Memory store is empty — should return null
+    expect(await getCachedResult('some-hash')).toBeNull()
+  })
+
+  it('returns stored result from DB on cache hit', async () => {
     const hash = hashImageBuffer(buf1)
-    setCachedResult(hash, fakeResult)
-    const hit = getCachedResult(hash)
+    // Simulate DB returning the stored result
+    mockQuery.mockResolvedValueOnce({ rows: [{ result: fakeResult }] })
+    const hit = await getCachedResult(hash)
     expect(hit).toEqual(fakeResult)
   })
 
-  it('returns null for a different hash after a set', () => {
-    const hash1 = hashImageBuffer(buf1)
-    const hash2 = hashImageBuffer(buf2)
-    setCachedResult(hash1, fakeResult)
-    expect(getCachedResult(hash2)).toBeNull()
+  it('falls back to memory store when DB write throws', async () => {
+    const hash = hashImageBuffer(buf1)
+    // DB write fails — should write to memory instead
+    mockQuery.mockRejectedValueOnce(new Error('DB write failed'))
+    await setCachedResult(hash, fakeResult)
+
+    // DB now also fails — should return from memory fallback
+    mockQuery.mockRejectedValueOnce(new Error('DB down'))
+    const hit = await getCachedResult(hash)
+    expect(hit).toEqual(fakeResult)
   })
 
-  it('returns null after clearCache is called', () => {
+  it('stores result in DB and returns it on next hit', async () => {
     const hash = hashImageBuffer(buf1)
-    setCachedResult(hash, fakeResult)
-    clearCache()
-    expect(getCachedResult(hash)).toBeNull()
-  })
+    // SET: DB upsert succeeds
+    mockQuery.mockResolvedValueOnce({ rows: [] })
+    await setCachedResult(hash, fakeResult)
 
-  it('result retrieved from cache is deeply equal to the original', () => {
-    const hash = hashImageBuffer(buf1)
-    setCachedResult(hash, fakeResult)
-    const hit = getCachedResult(hash)!
-    expect(hit.disease).toBe(fakeResult.disease)
-    expect(hit.confidence).toBe(fakeResult.confidence)
-    expect(hit.treatment.pesticide).toBe(fakeResult.treatment.pesticide)
+    // GET: DB returns the stored row
+    mockQuery.mockResolvedValueOnce({ rows: [{ result: fakeResult }] })
+    const hit = await getCachedResult(hash)
+    expect(hit).toEqual(fakeResult)
   })
 })
 
 describe('getCacheStats', () => {
-  it('reports size 0 on empty cache', () => {
-    expect(getCacheStats().size).toBe(0)
+  it('reports dbSize from DB count query', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ count: '3' }] })
+    const stats = await getCacheStats()
+    expect(stats.dbSize).toBe(3)
   })
 
-  it('increments size after a set', () => {
-    setCachedResult(hashImageBuffer(buf1), fakeResult)
-    expect(getCacheStats().size).toBe(1)
+  it('reports null dbSize when DB is unavailable', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('DB down'))
+    const stats = await getCacheStats()
+    expect(stats.dbSize).toBeNull()
   })
 
-  it('returns maxEntries and ttlHours', () => {
-    const stats = getCacheStats()
-    expect(stats.maxEntries).toBeGreaterThan(0)
+  it('returns maxMemEntries and ttlHours', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ count: '0' }] })
+    const stats = await getCacheStats()
+    expect(stats.maxMemEntries).toBeGreaterThan(0)
     expect(stats.ttlHours).toBeGreaterThan(0)
   })
 })

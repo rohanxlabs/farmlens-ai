@@ -22,10 +22,10 @@ const mockPost = axios.post as jest.Mock
 // ── Mock the cache ────────────────────────────────────────────────────────────
 jest.mock('../services/scanCache', () => ({
   hashImageBuffer: jest.fn().mockReturnValue('deadbeef00000000'),
-  getCachedResult: jest.fn().mockReturnValue(null),   // miss by default
-  setCachedResult: jest.fn(),
-  getCacheStats:   jest.fn().mockReturnValue({ size: 0, maxEntries: 500, ttlHours: 24 }),
-  clearCache:      jest.fn(),
+  getCachedResult: jest.fn().mockResolvedValue(null),   // miss by default (async)
+  setCachedResult: jest.fn().mockResolvedValue(undefined),
+  getCacheStats:   jest.fn().mockResolvedValue({ dbSize: 0, memSize: 0, maxMemEntries: 500, ttlHours: 24 }),
+  clearCache:      jest.fn().mockResolvedValue(undefined),
 }))
 
 import { getCachedResult, setCachedResult } from '../services/scanCache'
@@ -55,11 +55,23 @@ const fakeImageBuffer = Buffer.from('fake-image')
 
 // Restore env vars after each test
 const originalEnv = { ...process.env }
+// Also mock logger and safety filter so they don't cause side-effects in tests
+jest.mock('../services/logger', () => ({
+  __esModule: true,
+  default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
+}))
+jest.mock('../services/aiSafetyFilter', () => ({
+  applySafetyFilter: jest.fn((result: unknown) => result),
+}))
+
 afterEach(() => {
   process.env = { ...originalEnv }
   mockPost.mockReset()
-  mockGetCached.mockReturnValue(null)
-  mockSetCached.mockReset()
+  // Use mockClear (not mockReset) so the mockResolvedValue implementation is preserved
+  mockGetCached.mockClear()
+  mockGetCached.mockResolvedValue(null)
+  mockSetCached.mockClear()
+  mockSetCached.mockResolvedValue(undefined)
 })
 
 // ── Cache behaviour ───────────────────────────────────────────────────────────
@@ -71,7 +83,7 @@ describe('analyzeImage — cache', () => {
       treatment: { pesticide: 'None required', dosage: 'N/A', schedule: 'N/A' },
       description: 'Cached.',
     }
-    mockGetCached.mockReturnValueOnce(cachedResult)
+    mockGetCached.mockResolvedValueOnce(cachedResult)
 
     const result = await analyzeImage(fakeImageBuffer, 'image/jpeg')
 

@@ -28,17 +28,33 @@ labeled image that the harness will evaluate:
 ```json
 [
   {
-    "filename": "tomato_blight_01.jpg",
+    "filename": "tomato_early_blight_01.jpg",
     "expectedDisease": "Early Blight",
     "expectedSeverity": "Medium"
   },
   {
-    "filename": "healthy_corn_02.png",
+    "filename": "healthy_tomato_01.jpg",
     "expectedDisease": "Healthy",
     "expectedSeverity": "None"
   }
 ]
 ```
+
+## Current golden dataset (8 entries)
+
+| Filename | Expected disease | Severity |
+|---|---|---|
+| `tomato_early_blight_01.jpg` | Early Blight | Medium |
+| `tomato_late_blight_01.jpg` | Late Blight | High |
+| `wheat_rust_01.jpg` | Wheat Rust | Medium |
+| `corn_northern_leaf_blight_01.jpg` | Northern Leaf Blight | Low |
+| `cotton_bacterial_blight_01.jpg` | Bacterial Blight | High |
+| `rice_blast_01.jpg` | Rice Blast | Medium |
+| `healthy_tomato_01.jpg` | Healthy | None |
+| `healthy_wheat_01.jpg` | Healthy | None |
+
+The corresponding image files are **not** committed to git (they live in `eval/images/` which is gitignored).
+Add your labeled photos matching these filenames to run the harness.
 
 | Field              | Type   | Notes                                                                       |
 |--------------------|--------|-----------------------------------------------------------------------------|

@@ -1,0 +1,7 @@
+# Dockerfile.dev — server dev image with tsx watch (hot-reload)
+FROM node:20-alpine
+WORKDIR /app/server
+COPY server/package*.json ./
+RUN npm ci
+COPY server/ ./
+CMD ["npx", "tsx", "watch", "index.ts"]

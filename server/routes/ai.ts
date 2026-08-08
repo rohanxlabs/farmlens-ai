@@ -31,6 +31,7 @@ import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth'
 import { pool } from '../db/pool'
 import { getCacheStats } from '../services/scanCache'
+import logger from '../services/logger'
 
 const router = Router()
 
@@ -43,11 +44,14 @@ router.get('/stats', requireAuth, async (req: AuthedRequest, res) => {
       process.env.NODE_ENV !== 'production' ||
       req.user!.email === 'eval@farmlens.internal'
 
-    const userFilter = isPrivileged ? '' : `AND user_id = '${req.user!.id}'`
+    // Use a parameterised value ($2 / $3) so the user ID is NEVER interpolated
+    // into the query string — prevents SQL injection regardless of ID content.
+    // Privileged queries pass NULL and match via "user_id = $N OR $N IS NULL".
+    const filterUserId: string | null = isPrivileged ? null : req.user!.id
 
     // ── By prompt version ────────────────────────────────────────────────────
-    const { rows: promptVersions } = await pool.query(`
-      SELECT
+    const { rows: promptVersions } = await pool.query(
+      `SELECT
         COALESCE(prompt_version, 'unknown') AS "promptVersion",
         COUNT(*)::int                        AS calls,
         SUM(CASE WHEN success THEN 1 ELSE 0 END)::int AS successes,
@@ -58,14 +62,15 @@ router.get('/stats', requireAuth, async (req: AuthedRequest, res) => {
         ROUND(AVG(latency_ms))::int           AS "avgLatencyMs"
       FROM ai_calls
       WHERE call_type = 'vision_analysis'
-        ${userFilter}
+        AND ($1::uuid IS NULL OR user_id = $1::uuid)
       GROUP BY prompt_version
-      ORDER BY calls DESC
-    `)
+      ORDER BY calls DESC`,
+      [filterUserId]
+    )
 
     // ── By model ─────────────────────────────────────────────────────────────
-    const { rows: modelBreakdown } = await pool.query(`
-      SELECT
+    const { rows: modelBreakdown } = await pool.query(
+      `SELECT
         model,
         COUNT(*)::int                        AS calls,
         SUM(CASE WHEN success THEN 1 ELSE 0 END)::int AS successes,
@@ -76,33 +81,36 @@ router.get('/stats', requireAuth, async (req: AuthedRequest, res) => {
         ROUND(AVG(latency_ms))::int           AS "avgLatencyMs"
       FROM ai_calls
       WHERE call_type = 'vision_analysis'
-        ${userFilter}
+        AND ($1::uuid IS NULL OR user_id = $1::uuid)
       GROUP BY model
-      ORDER BY calls DESC
-    `)
+      ORDER BY calls DESC`,
+      [filterUserId]
+    )
 
     // ── Last 7 days (UTC day buckets) ─────────────────────────────────────────
-    const { rows: last7Days } = await pool.query(`
-      SELECT
+    const { rows: last7Days } = await pool.query(
+      `SELECT
         DATE_TRUNC('day', created_at AT TIME ZONE 'UTC')::date::text AS date,
         COUNT(*)::int                        AS calls,
         SUM(CASE WHEN success THEN 1 ELSE 0 END)::int AS successes
       FROM ai_calls
       WHERE call_type = 'vision_analysis'
         AND created_at >= NOW() - INTERVAL '7 days'
-        ${userFilter}
+        AND ($1::uuid IS NULL OR user_id = $1::uuid)
       GROUP BY 1
-      ORDER BY 1 ASC
-    `)
+      ORDER BY 1 ASC`,
+      [filterUserId]
+    )
 
+    const cache = await getCacheStats()
     res.json({
       promptVersions,
       modelBreakdown,
       last7Days,
-      cache: getCacheStats(),
+      cache,
     })
   } catch (err) {
-    console.error('Error fetching AI stats:', (err as Error).message)
+    logger.error({ err }, 'Error fetching AI stats')
     res.status(500).json({ error: 'Failed to fetch AI stats' })
   }
 })

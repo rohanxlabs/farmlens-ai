@@ -1,61 +1,69 @@
 /**
- * In-memory per-email login throttle.
+ * DB-backed per-email login throttle.
  *
- * After MAX_FAILURES consecutive wrong-password attempts for an email address
- * the account is locked for LOCKOUT_MS milliseconds. The counter resets on a
- * successful login or when the lockout window expires.
+ * After MAX_FAILURES consecutive wrong-password attempts the account is locked
+ * for LOCKOUT_MS milliseconds. The counter is stored in the `login_attempts`
+ * table so it survives server restarts and works across multiple processes.
  *
- * This is intentionally in-memory (no DB round-trip on every login attempt).
- * Limitation: resets on server restart and does not span multiple processes.
- * For multi-instance deployments, replace the Map with a Redis-backed counter.
+ * The table is created on first use (via db.ts initDB), not here, so this
+ * module stays free of startup side-effects.
  */
+
+import { pool } from '../db/pool'
 
 const MAX_FAILURES = 5
 const LOCKOUT_MS   = 15 * 60 * 1000   // 15 minutes
 
-interface AttemptRecord {
-  failures: number
-  lockedUntil: number | null  // epoch ms, null = not locked
-}
-
-const store = new Map<string, AttemptRecord>()
-
-function getRecord(email: string): AttemptRecord {
-  return store.get(email) ?? { failures: 0, lockedUntil: null }
-}
-
 /** Returns true when the email is currently locked out. */
-export function isLockedOut(email: string): boolean {
-  const rec = getRecord(email)
-  if (!rec.lockedUntil) return false
-  if (Date.now() >= rec.lockedUntil) {
-    // Lock has expired — clear it
-    store.delete(email)
+export async function isLockedOut(email: string): Promise<boolean> {
+  const { rows } = await pool.query<{ locked_until: Date | null }>(
+    `SELECT locked_until FROM login_attempts WHERE email = $1`,
+    [email.toLowerCase()]
+  )
+  if (!rows[0]?.locked_until) return false
+  if (new Date() >= rows[0].locked_until) {
+    // Lock has expired — clear it so the next login starts fresh
+    await pool.query(
+      `DELETE FROM login_attempts WHERE email = $1`,
+      [email.toLowerCase()]
+    )
     return false
   }
   return true
 }
 
 /** How many milliseconds remain in the lockout (0 if not locked). */
-export function lockoutRemainingMs(email: string): number {
-  const rec = getRecord(email)
-  if (!rec.lockedUntil) return 0
-  const remaining = rec.lockedUntil - Date.now()
+export async function lockoutRemainingMs(email: string): Promise<number> {
+  const { rows } = await pool.query<{ locked_until: Date | null }>(
+    `SELECT locked_until FROM login_attempts WHERE email = $1`,
+    [email.toLowerCase()]
+  )
+  if (!rows[0]?.locked_until) return 0
+  const remaining = rows[0].locked_until.getTime() - Date.now()
   return remaining > 0 ? remaining : 0
 }
 
 /** Call on every failed password attempt. Applies lockout after MAX_FAILURES. */
-export function recordFailure(email: string): void {
-  const rec = getRecord(email)
-  const failures = rec.failures + 1
-  if (failures >= MAX_FAILURES) {
-    store.set(email, { failures, lockedUntil: Date.now() + LOCKOUT_MS })
-  } else {
-    store.set(email, { failures, lockedUntil: null })
-  }
+export async function recordFailure(email: string): Promise<void> {
+  // Upsert: increment failure count. If we hit the threshold, set locked_until.
+  await pool.query(
+    `INSERT INTO login_attempts (email, failures, locked_until)
+     VALUES ($1, 1, NULL)
+     ON CONFLICT (email) DO UPDATE
+       SET failures    = login_attempts.failures + 1,
+           locked_until = CASE
+             WHEN login_attempts.failures + 1 >= $2
+             THEN NOW() + ($3 * INTERVAL '1 millisecond')
+             ELSE NULL
+           END`,
+    [email.toLowerCase(), MAX_FAILURES, LOCKOUT_MS]
+  )
 }
 
 /** Call on successful login to clear the counter. */
-export function resetFailures(email: string): void {
-  store.delete(email)
+export async function resetFailures(email: string): Promise<void> {
+  await pool.query(
+    `DELETE FROM login_attempts WHERE email = $1`,
+    [email.toLowerCase()]
+  )
 }

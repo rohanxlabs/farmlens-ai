@@ -5,6 +5,8 @@ import { DiseaseAnalysisSchema } from '../schemas/diseaseAnalysis';
 import { DISEASE_ANALYSIS_PROMPT, DISEASE_ANALYSIS_PROMPT_VERSION } from '../prompts/diseaseAnalysis';
 import { logAiCall } from './aiCallLogger';
 import { hashImageBuffer, getCachedResult, setCachedResult } from './scanCache';
+import { applySafetyFilter } from './aiSafetyFilter';
+import logger from './logger';
 
 // Re-export the type so callers that imported it from here continue to work
 export type { DiseaseAnalysis };
@@ -84,7 +86,8 @@ async function callOpenRouter(
         headers: {
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json'
-        }
+        },
+        timeout: 60_000, // 60-second per-request timeout
       }
     );
     aiResponse = response.data.choices[0]?.message?.content || '';
@@ -130,7 +133,7 @@ async function callOpenRouter(
       success: true,
       latencyMs: Date.now() - t0,
     });
-    return validation.data;
+    return applySafetyFilter(validation.data, userId);
   }
 
   // ── Validation failed: one repair attempt ──────────────────────────────
@@ -223,7 +226,7 @@ async function callOpenRouter(
       success: true,
       latencyMs: Date.now() - t1,
     });
-    return repairValidation.data;
+    return applySafetyFilter(repairValidation.data, userId);
   }
 
   const repairZodSummary = repairValidation.error.issues
@@ -259,9 +262,9 @@ export async function analyzeImage(
   // Hash is computed on the already-processed buffer (sharp-normalised JPEG)
   // so visually identical images uploaded in different source formats still hit.
   const imageHash = hashImageBuffer(imageBuffer);
-  const cached = getCachedResult(imageHash);
+  const cached = await getCachedResult(imageHash);
   if (cached) {
-    console.log(`✅ Cache hit for image hash ${imageHash.slice(0, 12)}… — skipping AI call`);
+    logger.info({ imageHash: imageHash.slice(0, 12), userId }, 'scan_cache hit — skipping AI call');
     return cached;
   }
 
@@ -275,16 +278,18 @@ export async function analyzeImage(
     try {
       const result = await callOpenRouter(apiKey, model, dataUrl, DISEASE_ANALYSIS_PROMPT, userId);
       if (model !== modelsToTry[0]) {
-        console.log(`✅ Image analysis succeeded with fallback model: ${model}`);
+        logger.info({ model, userId }, 'Image analysis succeeded with fallback model');
       }
-      // Store in cache before returning
-      setCachedResult(imageHash, result);
+      // Store in cache before returning (async — don't await to keep response fast)
+      setCachedResult(imageHash, result).catch(err =>
+        logger.warn({ err }, 'Failed to store result in scan_cache')
+      );
       return result;
     } catch (err) {
       const axiosErr = err as AxiosError<OpenRouterErrorBody>;
       const status: number | undefined = axiosErr.response?.data?.error?.code;
       const message: string = axiosErr.response?.data?.error?.message ?? (err instanceof Error ? err.message : String(err));
-      console.warn(`OpenRouter model "${model}" failed (${status ?? 'unknown'}): ${message}`);
+      logger.warn({ model, status: status ?? 'unknown', message }, 'OpenRouter model failed');
 
       // Only fall through to next model on rate-limit (429) or not-found (404/400)
       if (status === 429 || status === 404 || status === 400) {
@@ -293,13 +298,13 @@ export async function analyzeImage(
       }
 
       // Any other error (auth, bad request, parse failure) — surface immediately
-      console.error('OpenRouter API error:', axiosErr.response?.data ?? message);
+      logger.error({ err: axiosErr.response?.data ?? message }, 'OpenRouter API error');
       throw new Error('Failed to analyze image with AI', { cause: err });
     }
   }
 
   // All models exhausted — give a helpful message to the client
-  console.error('All OpenRouter vision models are rate-limited or unavailable.');
+  logger.error('All OpenRouter vision models are rate-limited or unavailable');
   throw Object.assign(new Error('AI service is temporarily busy — please try again in a moment'), {
     rateLimited: true,
     detail: lastError.message,
