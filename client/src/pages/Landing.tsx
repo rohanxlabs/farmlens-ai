@@ -49,23 +49,36 @@ export default function Landing() {
           50%  { opacity: 0.4 }
           100% { opacity: 1 }
         }
+        * { box-sizing: border-box; }
+        .nav-btn { transition: all 0.2s; }
         .nav-btn:hover { background: rgba(74,222,128,0.25) !important; }
+        .hero-btn-primary { transition: all 0.2s; }
         .hero-btn-primary:hover {
           transform: translateY(-2px);
           box-shadow: 0 0 32px rgba(74,222,128,0.25) !important;
         }
+        .hero-btn-secondary { transition: all 0.2s; }
         .hero-btn-secondary:hover {
           border-color: rgba(255,255,255,0.2) !important;
           color: rgba(240,253,244,0.8) !important;
         }
+        .feature-card { transition: all 0.2s ease; }
         .feature-card:hover {
           background: rgba(255,255,255,0.06) !important;
           border-color: rgba(74,222,128,0.15) !important;
           transform: translateY(-2px);
         }
+        .step-card { transition: all 0.2s ease; }
         .step-card:hover {
           border-color: rgba(74,222,128,0.2) !important;
           transform: translateY(-2px);
+        }
+        @media (max-width: 600px) {
+          .hero-h1 { font-size: 40px !important; }
+          .hero-btns { flex-direction: column; align-items: stretch; }
+          .hero-btns button { width: 100%; }
+          .stats-row { gap: 28px !important; }
+          .cta-pad { padding: 40px 24px !important; }
         }
       `}</style>
 
@@ -162,7 +175,7 @@ export default function Landing() {
           </span>
         </div>
 
-        <h1 style={{
+        <h1 className="hero-h1" style={{
           fontSize: '64px',
           fontWeight: 800,
           letterSpacing: '-2px',
@@ -187,7 +200,7 @@ export default function Landing() {
           diagnosis, confidence scores, and treatment plans — completely free.
         </p>
 
-        <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+        <div className="hero-btns" style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
           <button
             className="hero-btn-primary"
             onClick={() => setAuthModalOpen(true)}
@@ -224,7 +237,7 @@ export default function Landing() {
         </div>
 
         {/* Stats */}
-        <div style={{ display: 'flex', gap: '48px', justifyContent: 'center', marginTop: '64px', flexWrap: 'wrap' }}>
+        <div className="stats-row" style={{ display: 'flex', gap: '48px', justifyContent: 'center', marginTop: '64px', flexWrap: 'wrap' }}>
           {[
             { value: '50+', label: 'Diseases Detected' },
             { value: '97%', label: 'Average Accuracy' },
@@ -281,16 +294,16 @@ export default function Landing() {
           </h2>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
           {[
-            { icon: '🔬', title: 'Instant Diagnosis',  desc: 'Get disease identification in under 3 seconds' },
-            { icon: '📊', title: 'Confidence Score',   desc: 'Know exactly how certain the AI is about its diagnosis' },
-            { icon: '💊', title: 'Treatment Plans',    desc: 'Specific pesticide, dosage and schedule for each disease' },
-            { icon: '📱', title: 'Mobile Friendly',    desc: 'Works on any device, no app download needed' },
-            { icon: '🆓', title: 'Completely Free',    desc: 'No signup, no credit card, no hidden limits' },
-            { icon: '🌿', title: '50+ Diseases',       desc: 'Detects diseases across all major crop types' }
+            { icon: '🔬', title: 'Instant diagnosis',  desc: 'Disease identification in under 3 seconds.' },
+            { icon: '📊', title: 'Confidence score',   desc: 'Know exactly how certain the AI is.' },
+            { icon: '💊', title: 'Treatment plans',    desc: 'Specific pesticide, dosage, and schedule.' },
+            { icon: '📱', title: 'Mobile friendly',    desc: 'Works on any device, no app download.' },
+            { icon: '🆓', title: 'Completely free',    desc: 'No signup, no card, no hidden limits.' },
+            { icon: '🌿', title: '50+ diseases',       desc: 'Across all major crop types.' }
           ].map(feature => (
-            <div key={feature.title} className="feature-card" style={{ ...glassCard, padding: '24px', transition: 'all 0.2s ease' }}>
+            <div key={feature.title} className="feature-card" style={{ ...glassCard, padding: '24px' }}>
               <div style={{ fontSize: '28px', marginBottom: '12px' }}>{feature.icon}</div>
               <h3 style={{ fontSize: '15px', fontWeight: 600, color: '#F0FDF4', marginBottom: '6px' }}>{feature.title}</h3>
               <p style={{ fontSize: '13px', color: 'rgba(240,253,244,0.45)', lineHeight: 1.5, margin: 0 }}>{feature.desc}</p>
@@ -301,7 +314,7 @@ export default function Landing() {
 
       {/* CTA */}
       <section style={{ maxWidth: '700px', margin: '0 auto', padding: '0 24px 100px', position: 'relative', zIndex: 1 }}>
-        <div style={{ ...glassCard, padding: '60px 40px', textAlign: 'center', boxShadow: '0 0 80px rgba(74,222,128,0.06), 0 32px 64px rgba(0,0,0,0.4)' }}>
+        <div className="cta-pad" style={{ ...glassCard, padding: '60px 40px', textAlign: 'center', boxShadow: '0 0 80px rgba(74,222,128,0.06), 0 32px 64px rgba(0,0,0,0.4)' }}>
           <h2 style={{ fontSize: '40px', fontWeight: 700, color: '#F0FDF4', letterSpacing: '-1px', marginBottom: '16px' }}>
             Ready to protect<br />your crops?
           </h2>
@@ -319,11 +332,10 @@ export default function Landing() {
               borderRadius: '12px',
               fontSize: '17px',
               fontWeight: 600,
-              cursor: 'pointer',
-              transition: 'all 0.2s'
+              cursor: 'pointer'
             }}
           >
-            Start Analyzing Now →
+            Start analyzing now →
           </button>
         </div>
       </section>
