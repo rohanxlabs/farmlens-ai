@@ -120,10 +120,10 @@ export default function Landing() {
           style={{ gap: 0 }}
         >
           {[
-            { value: '50+',  label: 'Diseases detected' },
-            { value: '97%',  label: 'Avg. accuracy' },
-            { value: 'Free', label: 'No signup needed' },
-          ].map((stat, i, arr) => (
+              { value: '50+',  label: 'Diseases detected' },
+              { value: '100%', label: 'Run-to-run consistency' },
+              { value: 'Free', label: 'No signup needed' },
+            ].map((stat, i, arr) => (
             <div
               key={stat.label}
               className="flex-1 min-w-[140px] text-center px-4 relative"

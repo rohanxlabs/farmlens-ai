@@ -55,7 +55,6 @@ function estimateTokens(text: string): number {
  * then splits long paragraphs on sentence boundaries.
  */
 function chunkText(text: string): string[] {
-  const targetChars = CHUNK_TARGET_TOKENS * 4
   const overlapChars = CHUNK_OVERLAP_TOKENS * 4
 
   // Split on double newlines (paragraph boundaries)

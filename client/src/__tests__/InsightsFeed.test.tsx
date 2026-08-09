@@ -22,7 +22,7 @@ const mockAuthFetch = vi.fn()
 vi.mock('../lib/api', () => ({ authFetch: (...args: any[]) => mockAuthFetch(...args) }))
 
 // Stub geolocation so it's a no-op in jsdom
-Object.defineProperty(global.navigator, 'geolocation', {
+Object.defineProperty(globalThis.navigator, 'geolocation', {
   value: { getCurrentPosition: vi.fn() },
   configurable: true,
 })

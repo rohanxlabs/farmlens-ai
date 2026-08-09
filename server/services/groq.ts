@@ -56,7 +56,6 @@ export async function chatCompletionWithTools(
   for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
     const t0 = Date.now()
     let completion: Groq.Chat.Completions.ChatCompletion
-    let callSuccess = true
     let callError: string | undefined
 
     try {
@@ -68,7 +67,6 @@ export async function chatCompletionWithTools(
         max_tokens: 600
       })
     } catch (err) {
-      callSuccess = false
       callError = err instanceof Error ? err.message : String(err)
       logAiCall({
         userId: ctx.userId,
@@ -85,12 +83,13 @@ export async function chatCompletionWithTools(
     const latencyMs = Date.now() - t0
     const choice = completion.choices[0]
 
+    // success: true — the catch always rethrows, so reaching here means the call succeeded
     logAiCall({
       userId: ctx.userId,
       callType: 'chat_with_tools',
       model,
       promptVersion: `iteration-${iteration}`,
-      success: callSuccess,
+      success: true,
       latencyMs,
       errorMessage: callError
     })

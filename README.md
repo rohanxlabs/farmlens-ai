@@ -179,7 +179,7 @@ Latency is dominated by free-tier model queuing, not compute. The primary model 
 ### 1. Clone
 
 ```bash
-git clone https://github.com/yourusername/farmlens-ai.git
+git clone https://github.com/rohanxlabs/farmlens-ai.git
 cd farmlens-ai
 ```
 

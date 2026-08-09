@@ -44,7 +44,7 @@ vi.mock('../hooks/useScanAnalysis', () => ({
 }))
 
 // Stub geolocation (weather fetch uses plain fetch with position coords)
-Object.defineProperty(global.navigator, 'geolocation', {
+Object.defineProperty(globalThis.navigator, 'geolocation', {
   value: { getCurrentPosition: vi.fn() },
   configurable: true,
 })
