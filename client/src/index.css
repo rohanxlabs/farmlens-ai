@@ -2,15 +2,87 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Legacy dark theme — applied only on the /scan and Landing routes which
-   still use the dark glassmorphic design. New pages (bg-paper) override this
-   at the element level, so this body rule no longer governs them. */
-body {
-  background-color: #F1EDE3; /* paper — matches the new default page background */
-  color: #2C2A1F;            /* ink — matches the new default text color */
+/* ── CSS Design Tokens ──────────────────────────────────────────────────────── */
+:root {
+  --fl-background:    #F3F0E7;
+  --fl-surface:       #FBFAF5;
+  --fl-glass:         rgba(255, 255, 255, 0.58);
+  --fl-glass-strong:  rgba(255, 255, 255, 0.68);
+
+  --fl-primary:       #173B2A;
+  --fl-primary-soft:  #DCE8D8;
+
+  --fl-text:          #172019;
+  --fl-muted:         #70766E;
+
+  --fl-border:        rgba(23, 59, 42, 0.10);
+  --fl-border-glass:  rgba(255, 255, 255, 0.65);
+
+  --fl-success:       #4D8058;
+  --fl-warning:       #B78635;
+  --fl-danger:        #A94D3F;
 }
 
-/* Hide scrollbars on horizontal scroll strips while keeping them functional */
+/* ── Base body ───────────────────────────────────────────────────────────────── */
+body {
+  background-color: #F3F0E7;
+  color: #172019;
+}
+
+/* ── Background depth — barely-visible organic gradient ─────────────────────── */
+.bg-fl-depth {
+  background:
+    radial-gradient(circle at 10% 0%, rgba(92, 130, 91, 0.07), transparent 30%),
+    radial-gradient(circle at 90% 100%, rgba(23, 59, 42, 0.04), transparent 30%),
+    #F3F0E7;
+}
+
+/* ── Glass material utilities ───────────────────────────────────────────────── */
+.glass {
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 12px 40px rgba(23, 59, 42, 0.08);
+}
+
+.glass-strong {
+  background: rgba(255, 255, 255, 0.68);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 16px 50px rgba(23, 59, 42, 0.12);
+}
+
+/* Fallback for browsers without backdrop-filter */
+@supports not (backdrop-filter: blur(1px)) {
+  .glass        { background: rgba(251, 250, 245, 0.96); }
+  .glass-strong { background: rgba(251, 250, 245, 0.98); }
+}
+
+/* ── Standard card utility ──────────────────────────────────────────────────── */
+.card {
+  background: #FBFAF5;
+  border: 1px solid rgba(23, 59, 42, 0.10);
+  border-radius: 18px;
+  box-shadow: 0 8px 30px rgba(23, 59, 42, 0.05);
+}
+
+/* ── Glass card utility ─────────────────────────────────────────────────────── */
+.card-glass {
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 18px;
+  box-shadow: 0 12px 40px rgba(23, 59, 42, 0.08);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .card-glass { background: rgba(251, 250, 245, 0.96); }
+}
+
+/* ── Hide scrollbars on horizontal scroll strips while keeping them functional */
 .scrollbar-hide {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -19,14 +91,61 @@ body {
   display: none;
 }
 
-/* Keyboard focus ring — visible for keyboard users, hidden for mouse/touch */
+/* ── Keyboard focus ring — visible for keyboard users, hidden for mouse/touch */
 *:focus-visible {
-  outline: 2px solid #4ADE80;
+  outline: 2px solid #173B2A;
   outline-offset: 2px;
 }
 
-/* Spin animation — used by the Refresh icon in InsightsFeed */
+/* ── Spin animation — used by the Refresh icon in InsightsFeed */
 @keyframes spin {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
+}
+
+/* ── Advisor pulse — used by FarmAdvisor live indicator */
+@keyframes advisor-pulse {
+  0%, 100% { opacity: 1 }
+  50%       { opacity: 0.35 }
+}
+
+/* ── Scan slide — scan line animation in ScanningLoader */
+@keyframes scanSlide {
+  0%   { top: 10% }
+  50%  { top: 80% }
+  100% { top: 10% }
+}
+
+/* ── Page entrance — subtle fade+slide for page-level elements */
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Glass hover elevation — apply to interactive glass elements */
+.glass-hover {
+  transition: box-shadow 0.2s ease, transform 0.2s ease, background 0.2s ease;
+}
+.glass-hover:hover {
+  box-shadow: 0 16px 50px rgba(23, 59, 42, 0.12);
+  transform: translateY(-1px);
+}
+
+/* ── Reduced motion support ─────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── Landing page specific ──────────────────────────────────────────────────── */
+.landing-glass {
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 22px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
 }

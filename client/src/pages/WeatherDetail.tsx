@@ -134,7 +134,10 @@ export default function WeatherDetail() {
   }, [])
 
   const precipPoints: number[] = forecast.map(d => d.precipitationProbability)
-  const humidityPoints: number[] = forecast.map(() => weather?.humidity ?? 0)
+  // Use per-day humidity from forecast when available; fall back to current reading
+  const humidityPoints: number[] = forecast.map(d =>
+    (d as ForecastDay & { humidity?: number }).humidity ?? weather?.humidity ?? 0
+  )
   const today = forecast[0]?.date ?? ''
 
   const irrCard = advisory && weather
@@ -145,7 +148,12 @@ export default function WeatherDetail() {
   const locationResolved = !loading
 
   return (
-    <div className="min-h-screen bg-paper pb-24">
+    <div
+      className="min-h-screen pb-28"
+      style={{
+        background: 'radial-gradient(circle at 10% 0%, rgba(92, 130, 91, 0.07), transparent 30%), #F3F0E7',
+      }}
+    >
 
       {/* ── Top bar ──────────────────────────────────────────────────────── */}
       <div className="px-5 pt-5 pb-2 flex items-center gap-3">
@@ -153,7 +161,8 @@ export default function WeatherDetail() {
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Back"
-          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+          style={{ background: 'rgba(255,255,255,0.65)', border: '1px solid rgba(23,59,42,0.10)' }}
         >
           ←
         </button>
@@ -163,7 +172,7 @@ export default function WeatherDetail() {
       {/* ── Loading spinner ───────────────────────────────────────────────── */}
       {loading && (
         <div className="px-5 mb-3">
-          <div className="bg-paper-card border border-line rounded-2xl p-6 text-center">
+          <div className="card p-6 text-center">
             <p className="font-mono text-[11px] uppercase tracking-widest text-ink-soft">Locating…</p>
           </div>
         </div>
@@ -219,11 +228,15 @@ export default function WeatherDetail() {
           {/* ── Hero card ──────────────────────────────────────────────────── */}
           <div
             className="mx-5 mb-4 rounded-[22px] p-5 relative overflow-hidden"
-            style={{ background: 'linear-gradient(160deg, #3D5E7A 0%, #2A4457 100%)', color: '#F3F6F8' }}
+            style={{
+              background: 'linear-gradient(160deg, #2E4E6A 0%, #1D3449 100%)',
+              color: '#F3F6F8',
+              boxShadow: '0 16px 48px rgba(45,78,106,0.22)',
+            }}
           >
-            {/* Decorative ring */}
+            {/* Decorative glass ring */}
             <div className="absolute -right-8 -top-8 w-36 h-36 rounded-full pointer-events-none"
-              style={{ background: 'rgba(255,255,255,.06)' }} />
+              style={{ background: 'rgba(255,255,255,0.05)' }} />
 
             <div className="flex items-start justify-between">
               <div>
@@ -306,7 +319,7 @@ export default function WeatherDetail() {
               <p className="font-display text-[14px] font-semibold text-ink-soft mx-5 mb-2.5">
                 Irrigation recommendation
               </p>
-              <div className="mx-5 mb-4 bg-paper-card border border-line rounded-[18px] p-4">
+              <div className="mx-5 mb-4 card p-4">
                 {/* Head */}
                 <div className="flex items-center gap-2.5 mb-2.5">
                   <div
@@ -326,12 +339,12 @@ export default function WeatherDetail() {
                   {irrCard.why}
                 </p>
 
-                {/* Signal chips */}
+                {/* Signal chips — derived from real data signals used */}
                 <div className="flex flex-wrap gap-1.5 mb-3">
                   {[
-                    `🌦 7-day forecast`,
-                    `💧 Soil moisture model`,
-                    `🌱 Crop water need`,
+                    `🌦 ${precipPoints.length}-day forecast`,
+                    `💧 ${weather!.humidity}% humidity`,
+                    `🌡 ${Math.round(weather!.temperature)}° current temp`,
                   ].map(label => (
                     <span
                       key={label}
@@ -366,8 +379,12 @@ export default function WeatherDetail() {
                 Rain &amp; humidity trend
               </p>
               <div
-                className="mx-5 mb-4 rounded-[20px] p-4"
-                style={{ background: '#2A4457', color: '#F3F6F8' }}
+                className="mx-5 mb-4 rounded-[20px] p-4 relative overflow-hidden"
+                style={{
+                  background: 'linear-gradient(160deg, #2E4E6A 0%, #1D3449 100%)',
+                  color: '#F3F6F8',
+                  boxShadow: '0 12px 40px rgba(45,78,106,0.18)',
+                }}
               >
                 <div className="flex justify-between items-center mb-2.5">
                   <span
@@ -429,7 +446,7 @@ export default function WeatherDetail() {
                   return (
                     <div
                       key={field.id}
-                      className="mx-5 bg-paper-card border border-line rounded-2xl px-3.5 py-3 flex items-center gap-2.5"
+                      className="mx-5 card px-3.5 py-3 flex items-center gap-2.5"
                     >
                       <div className="flex-1 min-w-0">
                         <p className="font-sans text-[12.5px] font-semibold text-ink truncate">
@@ -464,7 +481,7 @@ export default function WeatherDetail() {
               <p className="font-display text-[14px] font-semibold text-ink-soft mx-5 mb-2.5">
                 Farm advisories
               </p>
-              <div className="mx-5 mb-4 bg-paper-card border border-line rounded-[18px] p-4 space-y-3">
+              <div className="mx-5 mb-4 card p-4 space-y-3">
                 {advisory.alert && (
                   <div className="flex gap-2 p-3 rounded-xl" style={{ background: '#F0DDD4' }}>
                     <span>⚠️</span>

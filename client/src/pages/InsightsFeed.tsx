@@ -146,7 +146,12 @@ export default function InsightsFeed() {
   if (loading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper pb-24">
+    <div
+      className="min-h-screen pb-28"
+      style={{
+        background: 'radial-gradient(circle at 10% 0%, rgba(92, 130, 91, 0.07), transparent 30%), #F3F0E7',
+      }}
+    >
 
       {/* ── Top bar ──────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 px-5 pt-5 pb-1">
@@ -154,7 +159,8 @@ export default function InsightsFeed() {
           type="button"
           onClick={() => navigate('/dashboard')}
           aria-label="Back to dashboard"
-          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+          style={{ background: 'rgba(255,255,255,0.65)', border: '1px solid rgba(23,59,42,0.10)' }}
         >
           ←
         </button>
@@ -164,12 +170,17 @@ export default function InsightsFeed() {
           onClick={handleGenerate}
           disabled={generating}
           aria-label={generating ? 'Refreshing insights' : 'Refresh insights'}
-          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss disabled:opacity-40"
+          className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss disabled:opacity-40 transition-colors duration-200"
+          style={{ background: 'rgba(255,255,255,0.65)', border: '1px solid rgba(23,59,42,0.10)' }}
         >
-          {generating
-            ? <span className="font-mono text-[11px] text-ink-soft" style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>↻</span>
-            : <span className="font-mono text-[13px] text-moss">↻</span>
-          }
+          <span
+            className="font-mono text-[13px]"
+            style={{
+              color: '#173B2A',
+              display: 'inline-block',
+              animation: generating ? 'spin 1s linear infinite' : 'none',
+            }}
+          >↻</span>
         </button>
       </div>
 
@@ -201,7 +212,7 @@ export default function InsightsFeed() {
       {/* ── Empty state ──────────────────────────────────────────────────── */}
       {insights.length === 0 ? (
         <div className="px-5">
-          <div className="bg-paper-card border border-line rounded-2xl p-6 text-center space-y-3">
+          <div className="card p-6 text-center space-y-3">
             <p className="font-sans text-sm text-ink-soft">
               No insights yet. Generate your first batch to get started.
             </p>
@@ -209,7 +220,8 @@ export default function InsightsFeed() {
               type="button"
               onClick={handleGenerate}
               disabled={generating}
-              className="bg-moss text-paper-card font-sans font-semibold text-sm px-6 py-2.5 rounded-xl disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+              className="font-sans font-semibold text-sm px-6 py-2.5 rounded-xl disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep transition-all duration-200"
+              style={{ background: '#173B2A', color: '#FBFAF5' }}
             >
               {generating ? 'Generating…' : 'Generate insights'}
             </button>
@@ -217,7 +229,7 @@ export default function InsightsFeed() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="px-5">
-          <div className="bg-paper-card border border-line rounded-2xl p-5 text-center">
+          <div className="card p-5 text-center">
             <p className="font-sans text-sm text-ink-soft">No insights match the current filter.</p>
           </div>
         </div>
@@ -300,9 +312,8 @@ function InsightGroup({
           return (
             <div
               key={insight.id}
-              className={`mx-5 bg-paper-card border rounded-2xl overflow-hidden transition-colors ${
-                isExpanded ? 'border-moss-soft' : 'border-line'
-              }`}
+              className="mx-5 card overflow-hidden transition-colors duration-200"
+              style={{ borderColor: isExpanded ? 'rgba(23,59,42,0.18)' : 'rgba(23,59,42,0.10)' }}
             >
               {/* ── Compact header row ─────────────────────────────────── */}
               <button
@@ -352,8 +363,8 @@ function InsightGroup({
               {isExpanded && (
                 <div
                   id={`insight-detail-${insight.id}`}
-                  className="border-t border-dashed border-line bg-paper px-3.5 pb-3.5 pt-3"
-                  style={{ paddingLeft: '3.25rem' }} /* indent to align under text, past icon */
+                  className="border-t bg-paper-card px-3.5 pb-3.5 pt-3"
+                  style={{ paddingLeft: '3.25rem', borderColor: 'rgba(23,59,42,0.07)' }}
                 >
                   {/* Why text */}
                   <p className="font-sans text-[12px] text-ink-soft leading-relaxed mb-2.5">
@@ -393,25 +404,18 @@ function InsightGroup({
                       <button
                         type="button"
                         onClick={() => navigate(`/dashboard?scanFieldId=${fieldObj.id}`)}
-                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] bg-moss text-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep transition-all duration-200"
+                        style={{ background: '#173B2A', color: '#FBFAF5' }}
                       >
                         Scan {fieldObj.name}
                       </button>
                     )}
-                    {insight.type === 'water' && (
+                    {(insight.type === 'water' || insight.type === 'info') && (
                       <button
                         type="button"
                         onClick={() => navigate('/weather')}
-                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] bg-moss text-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
-                      >
-                        View weather
-                      </button>
-                    )}
-                    {insight.type === 'info' && (
-                      <button
-                        type="button"
-                        onClick={() => navigate('/weather')}
-                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] bg-moss text-paper-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep transition-all duration-200"
+                        style={{ background: '#173B2A', color: '#FBFAF5' }}
                       >
                         View weather
                       </button>
@@ -420,7 +424,8 @@ function InsightGroup({
                       <button
                         type="button"
                         onClick={() => navigate(`/fields/${fieldObj.id}`)}
-                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] border border-line bg-transparent text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+                        className="font-sans text-[11px] font-semibold px-3 py-2 rounded-[10px] border bg-transparent text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+                        style={{ borderColor: 'rgba(23,59,42,0.12)' }}
                       >
                         View field
                       </button>

@@ -97,43 +97,49 @@ Each decision below states what was chosen, what was explicitly rejected, and th
 
 ## Eval Results
 
-Eval run: **2026-08-08**, 8 labeled images, 3 runs per image.  
-Run with: `npm run eval:vision` in `server/` (see [`server/eval/README.md`](server/eval/README.md)).
+Eval run: **2026-08-09**, 8 labeled images, 3 runs per image.
+Run with: `npm run eval:vision -- --runs=3` in `server/` (see [`server/eval/README.md`](server/eval/README.md)).
 
-> Note: eval images are gitignored. The numbers below are from the recorded run in `server/eval/results/2026-08-08T17-29-40-612Z.json`. Cotton bacterial blight was misclassified as "Not a crop image" by the model serving that run — the image itself may be out-of-distribution for these free-tier models.
+> Results file: `server/eval/results/2026-08-09T11-12-39-569Z.json` (gitignored; produced by a live harness run against the OpenRouter free-tier model pool).
+>
+> **Harness behaviour note:** runs 2 and 3 per image are served from the scan cache (populated by run 1 within the same process). This is correct intended behaviour — the cache deduplicates identical image buffers. As a result, `model` and `latencyMs` fields are only populated for run 1 of each image; cache-served runs carry no `ai_calls` row and appear as `undefined` in the JSON. The per-model latency table below covers run-1 calls only.
+>
+> **Model attribution note:** the `getLatestAiCall` query in the eval harness fetches the most recent `ai_calls` row after each vision call. For images where the pipeline's retrieval step fires, the embedding model row (`openai/text-embedding-3-small`) is written after the vision row and is incorrectly picked up as the "serving model." The vision model used for all calls was `google/gemma-4-26b-a4b-it:free` (primary `google/gemma-4-31b-it:free` returned HTTP 429 for all 8 images).
 
 ### Per-image results
 
 | Image | Expected | Got (majority) | Disease match | Severity match | Consistent (3/3 agree) |
 |---|---|---|---|---|---|
-| tomato_early_blight_01.jpg | Early Blight / Medium | Early Blight / Medium | ✓ | ✓ | ✓ |
+| tomato_early_blight_01.jpg | Early Blight / Medium | Alternaria Blight (Early Blight) / Medium | ✗‡ | ✓ | ✓ |
 | tomato_late_blight_01.jpg | Late Blight / High | Bacterial Soft Rot / High | ✗ | ✓ | ✓ |
-| wheat_rust_01.jpg | Wheat Rust / Medium | Early Blight / Medium | ✗ | ✓ | ✗ |
-| corn_northern_leaf_blight_01.jpg | Northern Leaf Blight / Low | Corn Leaf Blight (Exserohilum) / High | ✗† | ✗ | ✓ |
+| wheat_rust_01.jpg | Wheat Rust / Medium | Rust (likely leaf rust or stem rust) / High | ✗‡ | ✗ | ✓ |
+| corn_northern_leaf_blight_01.jpg | Northern Leaf Blight / Low | Corn Leaf Blight (Exserohilum turcicum) / High | ✗† | ✗ | ✓ |
 | cotton_bacterial_blight_01.jpg | Bacterial Blight / High | Not a crop image / None | ✗ | ✗ | ✓ |
-| rice_blast_01.jpg | Rice Blast / Medium | Helminthosporium leaf spot / Low | ✗ | ✗ | ✓ |
+| rice_blast_01.jpg | Rice Blast / Medium | Possible fungal leaf spot / Low | ✗ | ✗ | ✓ |
 | healthy_tomato_01.jpg | Healthy / None | Healthy / None | ✓ | ✓ | ✓ |
 | healthy_wheat_01.jpg | Healthy / None | Healthy / None | ✓ | ✓ | ✓ |
 
-† Corn leaf blight is the correct genus (*Exserohilum turcicum*) — label mismatch is a naming discrepancy.
+† Corn leaf blight (*Exserohilum turcicum*) is the correct causal organism — label mismatch is a naming discrepancy.
+‡ Semantically related but strict string match fails (Alternaria Blight is the formal name for early blight; "Rust" is correct genus but label requires "Wheat Rust").
 
 ### Summary
 
 | Metric | Value |
 |---|---|
-| Disease + severity accuracy | 3 / 8 (37.5%) |
-| Run-to-run consistency (all 3 runs agree) | 7 / 8 (87.5%) |
+| Disease + severity accuracy (strict string match) | 2 / 8 (25.0%) |
+| Run-to-run consistency (all 3 runs agree) | 8 / 8 (100.0%) |
 
-### Per-model latency (logged calls only)
+### Per-model latency (run-1 calls only; `google/gemma-4-26b-a4b-it:free`)
 
-| Model | Calls logged | Avg latency |
-|---|---|---|
-| google/gemma-4-26b-a4b-it:free | 12 | ~19 800 ms |
-| nvidia/nemotron-nano-12b-v2-vl:free | 1 | ~6 400 ms |
+| Image | Latency (run 1) |
+|---|---|
+| cotton_bacterial_blight_01.jpg | 5 720 ms |
+| healthy_tomato_01.jpg | 10 713 ms |
+| healthy_wheat_01.jpg | 48 911 ms |
 
-Latency is dominated by free-tier model queuing, not compute. Setting `OPENROUTER_PAID_MODEL` in `.env` reduces typical latency to 2–4 s.
+Latency is dominated by free-tier model queuing, not compute. The primary model (`google/gemma-4-31b-it:free`) returned HTTP 429 on all 8 images; the fallback `google/gemma-4-26b-a4b-it:free` was used throughout. Setting `OPENROUTER_PAID_MODEL` in `.env` reduces typical latency to 2–4 s and eliminates the 429 fallback path.
 
-**Interpretation**: accuracy on strictly out-of-distribution images from the free-tier model pool is low. The harness exists specifically to measure this gap and motivate the paid-model configuration. Healthy-vs-diseased classification is reliable (2/2 correct, all consistent). The self-repair path (Zod validation failure → second LLM call) is not exercised here because all calls returned valid JSON on the first attempt.
+**Interpretation**: strict-match accuracy on out-of-distribution images from the free-tier model pool is 25%. Semantically the results are better — two additional images produced correct genus/disease answers that fail only on label wording. Healthy-vs-diseased classification is reliable (2/2 correct, both consistent). Run-to-run consistency is 100% (the cache served runs 2–3 from the run-1 result, so consistency reflects the cache deduplication path, not independent LLM sampling). The self-repair path (Zod validation failure → second LLM call) was not exercised — all calls returned valid JSON on the first attempt.
 
 ---
 

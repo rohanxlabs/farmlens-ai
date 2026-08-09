@@ -142,24 +142,37 @@ export default function FarmMap() {
   if (loading) return <PageLoader />
 
   return (
-    <div className="relative flex flex-col" style={{ minHeight: '100dvh', background: '#33452C' }}>
+    <div className="relative flex flex-col" style={{ minHeight: '100dvh', background: '#2A3C25' }}>
 
-      {/* ── Floating top bar ─────────────────────────────────────────────── */}
+      {/* ── Floating top bar — glass ──────────────────────────────────────── */}
       <div className="absolute top-4 left-0 right-0 z-20 flex items-center gap-2.5 px-4">
         <button
           type="button"
           onClick={() => navigate('/dashboard')}
           aria-label="Back"
           className="w-9 h-9 rounded-full flex items-center justify-center text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
-          style={{ background: 'rgba(251,248,240,.95)', border: '1px solid #DCD5C3', boxShadow: '0 4px 12px rgba(0,0,0,.18)' }}
+          style={{
+            background: 'rgba(243,240,231,0.88)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            border: '1px solid rgba(255,255,255,0.55)',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.20)',
+          }}
         >
           ←
         </button>
         <div
           className="flex-1 px-3.5 py-2 font-display text-[15px] font-semibold text-ink"
-          style={{ background: 'rgba(251,248,240,.95)', borderRadius: 20, boxShadow: '0 4px 12px rgba(0,0,0,.18)' }}
+          style={{
+            background: 'rgba(243,240,231,0.88)',
+            backdropFilter: 'blur(14px)',
+            WebkitBackdropFilter: 'blur(14px)',
+            borderRadius: '20px',
+            border: '1px solid rgba(255,255,255,0.55)',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.20)',
+          }}
         >
-          🗺 {farmName}'s Farm · {fields.length} field{fields.length !== 1 ? 's' : ''}
+          {farmName}'s Farm · {fields.length} field{fields.length !== 1 ? 's' : ''}
         </div>
       </div>
 
@@ -319,7 +332,7 @@ export default function FarmMap() {
 
         return (
           <>
-            {/* Backdrop — tap to close */}
+            {/* Backdrop */}
             <div
               className="fixed inset-0 z-30"
               style={{ background: 'transparent' }}
@@ -327,13 +340,16 @@ export default function FarmMap() {
               aria-hidden="true"
             />
 
-            {/* Sheet */}
+            {/* Sheet — glass */}
             <div
               className="fixed left-0 right-0 bottom-0 z-40 max-w-2xl mx-auto"
               style={{
-                background: '#FBF8F0',
+                background: 'rgba(243,240,231,0.94)',
+                backdropFilter: 'blur(22px)',
+                WebkitBackdropFilter: 'blur(22px)',
                 borderRadius: '24px 24px 0 0',
-                boxShadow: '0 -12px 30px rgba(0,0,0,.2)',
+                border: '1px solid rgba(255,255,255,0.60)',
+                boxShadow: '0 -16px 40px rgba(0,0,0,0.22)',
                 padding: '10px 20px 24px',
                 paddingBottom: 'calc(24px + env(safe-area-inset-bottom))',
               }}
@@ -371,24 +387,21 @@ export default function FarmMap() {
 
               {/* Stats grid — all real data */}
               <div className="grid grid-cols-3 gap-2 mb-3.5">
-                {/* Health score from field.health_score (computed from scans) */}
-                <div className="bg-paper border border-line rounded-xl p-2.5 text-center">
+                <div className="card p-2.5 text-center">
                   <div className={`font-display text-[16px] font-semibold ${BUCKET_TEXT_CLASS[healthBucket(selectedField.health_score)]}`}>
                     {selectedField.health_score != null ? `${selectedField.health_score}%` : '—'}
                   </div>
                   <div className="font-mono text-[8.5px] uppercase text-ink-soft mt-0.5">Health</div>
                 </div>
 
-                {/* Disease risk from latest real scan */}
-                <div className="bg-paper border border-line rounded-xl p-2.5 text-center">
+                <div className="card p-2.5 text-center">
                   <div className="font-display text-[16px] font-semibold text-ink">
                     {scanLoading ? '…' : diseaseRisk}
                   </div>
                   <div className="font-mono text-[8.5px] uppercase text-ink-soft mt-0.5">Disease risk</div>
                 </div>
 
-                {/* Days since last scan from real scan created_at */}
-                <div className="bg-paper border border-line rounded-xl p-2.5 text-center">
+                <div className="card p-2.5 text-center">
                   <div className="font-display text-[16px] font-semibold text-ink">
                     {scanLoading ? '…' : lastDays === null ? '—' : lastDays === 0 ? 'Today' : `${lastDays}d`}
                   </div>
@@ -416,16 +429,18 @@ export default function FarmMap() {
                 <button
                   type="button"
                   onClick={() => navigate(`/fields/${selectedField.id}`)}
-                  className="flex-1 py-3 rounded-xl font-sans text-[12.5px] font-semibold text-ink border border-line bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+                  className="flex-1 py-3 rounded-xl font-sans text-[12.5px] font-semibold text-ink bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+                  style={{ border: '1px solid rgba(23,59,42,0.15)' }}
                 >
                   View full detail
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate(`/dashboard?scanFieldId=${selectedField.id}`)}
-                  className="flex-1 py-3 rounded-xl font-sans text-[12.5px] font-semibold text-paper-card bg-moss focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+                  className="flex-1 py-3 rounded-xl font-sans text-[12.5px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep transition-all duration-200"
+                  style={{ background: '#173B2A', color: '#FBFAF5' }}
                 >
-                  📸 Scan this field
+                  Scan this field →
                 </button>
               </div>
             </div>

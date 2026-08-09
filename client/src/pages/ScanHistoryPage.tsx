@@ -37,24 +37,6 @@ function shortDate(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()
 }
 
-/**
- * Deterministic thumbnail gradient from disease name.
- * Healthy → green tones; disease → rust/brown tones.
- */
-function thumbGradient(disease: string): string {
-  if (disease === 'Healthy') return 'linear-gradient(135deg,#6B7F4B,#42562F)'
-  // Hash disease name to pick from a set of warm rust/gold/brown gradients
-  const palettes = [
-    'linear-gradient(135deg,#B5735C,#7A4636)',
-    'linear-gradient(135deg,#9C8347,#6B5A2C)',
-    'linear-gradient(135deg,#C07060,#7A3828)',
-    'linear-gradient(135deg,#A07045,#6B4A25)',
-  ]
-  let h = 0
-  for (let i = 0; i < disease.length; i++) h = (h * 31 + disease.charCodeAt(i)) >>> 0
-  return palettes[h % palettes.length]
-}
-
 type ResultFilter = 'All' | 'Alerts' | 'Healthy'
 
 // ── Component ──────────────────────────────────────────────────────────────────
@@ -140,7 +122,12 @@ export default function ScanHistoryPage() {
   if (loading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper pb-24">
+    <div
+      className="min-h-screen pb-28"
+      style={{
+        background: 'radial-gradient(circle at 10% 0%, rgba(92, 130, 91, 0.07), transparent 30%), #F3F0E7',
+      }}
+    >
 
       {/* ── Top bar ──────────────────────────────────────────────────────────── */}
       <div className="px-5 pt-5 pb-2 flex items-center gap-3">
@@ -148,7 +135,8 @@ export default function ScanHistoryPage() {
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Back"
-          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-sm flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+          style={{ background: 'rgba(255,255,255,0.65)', border: '1px solid rgba(23,59,42,0.10)' }}
         >
           ←
         </button>
@@ -157,7 +145,8 @@ export default function ScanHistoryPage() {
           type="button"
           onClick={() => { setShowSearch(s => !s); setSearchQuery('') }}
           aria-label="Search scans"
-          className="w-8 h-8 rounded-full bg-paper-card border border-line flex items-center justify-center text-[13px] flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-[13px] flex-shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+          style={{ background: 'rgba(255,255,255,0.65)', border: '1px solid rgba(23,59,42,0.10)' }}
         >
           🔍
         </button>
@@ -178,8 +167,7 @@ export default function ScanHistoryPage() {
 
       {/* ── Summary strip (3 stat boxes) ─────────────────────────────────────── */}
       <div className="grid grid-cols-3 gap-2 mx-5 mb-4">
-        {/* Total scans — all time */}
-        <div className="bg-paper-card border border-line rounded-2xl px-2 py-3 text-center">
+        <div className="card px-2 py-3 text-center">
           <p className="font-display text-[19px] font-semibold text-ink leading-none">
             {scans.length}
           </p>
@@ -188,9 +176,8 @@ export default function ScanHistoryPage() {
           </p>
         </div>
 
-        {/* Alerts in last 30 days */}
-        <div className="bg-paper-card border border-line rounded-2xl px-2 py-3 text-center">
-          <p className="font-display text-[19px] font-semibold leading-none" style={{ color: '#A8503A' }}>
+        <div className="card px-2 py-3 text-center">
+          <p className="font-display text-[19px] font-semibold leading-none" style={{ color: '#A94D3F' }}>
             {alertsLast30}
           </p>
           <p className="font-mono text-[8.5px] uppercase text-ink-soft mt-1.5 tracking-wide leading-tight">
@@ -198,9 +185,8 @@ export default function ScanHistoryPage() {
           </p>
         </div>
 
-        {/* Healthy rate across all scans */}
-        <div className="bg-paper-card border border-line rounded-2xl px-2 py-3 text-center">
-          <p className="font-display text-[19px] font-semibold leading-none" style={{ color: '#41573A' }}>
+        <div className="card px-2 py-3 text-center">
+          <p className="font-display text-[19px] font-semibold leading-none" style={{ color: '#173B2A' }}>
             {healthyRate}
           </p>
           <p className="font-mono text-[8.5px] uppercase text-ink-soft mt-1.5 tracking-wide leading-tight">
@@ -261,7 +247,7 @@ export default function ScanHistoryPage() {
 
       {/* ── Grouped scan list ─────────────────────────────────────────────────── */}
       {filtered.length === 0 ? (
-        <div className="mx-5 bg-paper-card border border-line rounded-2xl p-6 text-center">
+        <div className="mx-5 card p-6 text-center">
           <p className="font-sans text-sm text-ink-soft">No scans match the current filters.</p>
         </div>
       ) : (
@@ -273,7 +259,7 @@ export default function ScanHistoryPage() {
               <p className="font-display text-[14px] font-semibold text-ink-soft whitespace-nowrap">
                 {group.month}
               </p>
-              <div className="flex-1 h-px" style={{ background: '#DCD5C3' }} />
+              <div className="flex-1 h-px" style={{ background: 'rgba(23,59,42,0.12)' }} />
             </div>
 
             {/* Scan rows */}
@@ -281,7 +267,6 @@ export default function ScanHistoryPage() {
               const isExpanded = expandedId === scan.id
               const isHealthy  = scan.disease === 'Healthy'
               const field      = scan.field_id ? fieldMap[scan.field_id] : null
-              // Crop label: field crop if linked, else first word of disease name
               const cropLabel  = field?.crop ?? scan.disease.split(' ')[0]
 
               return (
@@ -291,14 +276,30 @@ export default function ScanHistoryPage() {
                     type="button"
                     onClick={() => toggle(scan.id)}
                     aria-expanded={isExpanded}
-                    className="w-full bg-paper-card border border-line rounded-2xl px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss"
-                    style={isExpanded ? { borderColor: '#E1E8D8', borderBottomLeftRadius: 0, borderBottomRightRadius: 0 } : {}}
+                    className="w-full card px-3 py-2.5 flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss transition-colors duration-200"
+                    style={isExpanded ? { borderColor: 'rgba(23,59,42,0.15)', borderBottomLeftRadius: 0, borderBottomRightRadius: 0 } : {}}
                   >
-                    {/* Gradient thumbnail */}
+                    {/* Icon badge — healthy leaf or alert triangle */}
                     <div
-                      className="w-11 h-11 rounded-[10px] flex-shrink-0"
-                      style={{ background: thumbGradient(scan.disease) }}
-                    />
+                      className="w-11 h-11 rounded-[10px] flex-shrink-0 flex items-center justify-center"
+                      style={{
+                        background: isHealthy ? '#DCE8D8' : '#F3E0DC',
+                        border: `1px solid ${isHealthy ? 'rgba(23,59,42,0.10)' : 'rgba(169,77,63,0.12)'}`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      {isHealthy ? (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                          <path d="M12 3c-5 2-8 6-8 11a8 8 0 0016 0c0-5-3-9-8-11z" stroke="#173B2A" strokeWidth="1.8"/>
+                          <path d="M12 8v9" stroke="#173B2A" strokeWidth="1.8"/>
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                          <path d="M12 9v4M12 17h.01" stroke="#A94D3F" strokeWidth="1.8" strokeLinecap="round"/>
+                          <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="#A94D3F" strokeWidth="1.6"/>
+                        </svg>
+                      )}
+                    </div>
 
                     {/* Meta */}
                     <div className="flex-1 min-w-0">
@@ -339,8 +340,8 @@ export default function ScanHistoryPage() {
                   {/* ── Expanded detail panel ── */}
                   {isExpanded && (
                     <div
-                      className="bg-paper-card border border-line border-t-0 rounded-b-2xl px-4 pb-4 pt-3 space-y-3"
-                      style={{ borderColor: '#E1E8D8' }}
+                      className="bg-paper-card border border-t-0 rounded-b-2xl px-4 pb-4 pt-3 space-y-3"
+                      style={{ borderColor: 'rgba(23,59,42,0.10)' }}
                     >
                       {scan.description && (
                         <p className="font-sans text-sm text-ink-soft leading-relaxed">
@@ -356,7 +357,7 @@ export default function ScanHistoryPage() {
                       )}
 
                       {(scan.pesticide || scan.dosage || scan.schedule) && (
-                        <div className="bg-paper border border-line rounded-xl p-3 space-y-2">
+                        <div className="card p-3 space-y-2">
                           <p className="font-sans text-xs font-semibold text-ink">Treatment plan</p>
                           {[
                             { label: 'Pesticide', value: scan.pesticide },

@@ -83,12 +83,16 @@ export default function FieldDetail() {
 
   if (notFound || !field) {
     return (
-      <div className="min-h-screen bg-paper flex flex-col items-center justify-center gap-4">
+      <div
+        className="min-h-screen flex flex-col items-center justify-center gap-4"
+        style={{ background: '#F3F0E7' }}
+      >
         <p className="font-display text-2xl font-semibold text-ink">Field not found</p>
         <button
           type="button"
           onClick={() => navigate('/dashboard')}
-          className="font-sans text-sm text-moss border border-moss rounded-xl px-5 py-2"
+          className="font-sans text-sm rounded-xl px-5 py-2 transition-colors duration-200"
+          style={{ color: '#173B2A', border: '1px solid #173B2A' }}
         >
           ← Back to dashboard
         </button>
@@ -97,7 +101,12 @@ export default function FieldDetail() {
   }
 
   return (
-    <div className="min-h-screen bg-paper px-5 py-8 pb-24">
+    <div
+      className="min-h-screen px-5 py-8 pb-28"
+      style={{
+        background: 'radial-gradient(circle at 10% 0%, rgba(92, 130, 91, 0.07), transparent 30%), #F3F0E7',
+      }}
+    >
       <div className="max-w-2xl mx-auto space-y-6">
 
         {/* ── Back + header ────────────────────────────────────────────── */}
@@ -105,7 +114,7 @@ export default function FieldDetail() {
           <button
             type="button"
             onClick={() => navigate(-1)}
-            className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-4 inline-flex items-center gap-1"
+            className="font-mono text-[11px] uppercase tracking-widest text-ink-soft mb-4 inline-flex items-center gap-1 transition-opacity duration-200 hover:opacity-70"
           >
             ← Back
           </button>
@@ -128,7 +137,8 @@ export default function FieldDetail() {
             <button
               type="button"
               onClick={() => navigate(`/dashboard?scanFieldId=${field.id}`)}
-              className="bg-moss text-paper-card font-sans font-semibold text-sm px-4 py-2 rounded-xl mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep"
+              className="font-sans font-semibold text-sm px-4 py-2 rounded-xl mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-deep transition-all duration-200 hover:-translate-y-px"
+              style={{ background: '#173B2A', color: '#FBFAF5' }}
             >
               + Scan
             </button>
@@ -213,9 +223,8 @@ export default function FieldDetail() {
                 return (
                   <div
                     key={scan.id}
-                    className={`bg-paper-card rounded-2xl overflow-hidden border transition-colors ${
-                      isExpanded ? 'border-moss-soft' : 'border-line'
-                    }`}
+                    className="card rounded-2xl overflow-hidden transition-colors duration-200"
+                    style={{ borderColor: isExpanded ? 'rgba(23,59,42,0.18)' : 'rgba(23,59,42,0.10)' }}
                   >
                     {/* Compact row — click to expand/collapse */}
                     <button
@@ -273,7 +282,7 @@ export default function FieldDetail() {
                         )}
 
                         {(scan.pesticide || scan.dosage || scan.schedule) && (
-                          <div className="bg-paper border border-line rounded-xl p-3 space-y-2">
+                          <div className="card p-3 space-y-2">
                             <p className="font-sans text-xs font-semibold text-ink">
                               Treatment plan
                             </p>

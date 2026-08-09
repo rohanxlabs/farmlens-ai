@@ -4,8 +4,8 @@ import type { ButtonHTMLAttributes } from 'react'
  * Design-system button primitive.
  *
  * Variants:
- *   primary   — filled moss green (main CTA)
- *   secondary — outlined moss green
+ *   primary   — filled deep green (main CTA)
+ *   secondary — outlined deep green
  *   ghost     — text-only, used for nav/inline actions
  *   danger    — outlined rust red (destructive actions like log out)
  *
@@ -25,18 +25,18 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-moss text-paper-card font-semibold focus-visible:ring-moss-deep disabled:opacity-50',
+    'bg-moss text-paper-card font-semibold hover:bg-moss-deep focus-visible:ring-moss-deep disabled:opacity-50 transition-all duration-200 hover:-translate-y-px active:translate-y-0',
   secondary:
-    'border border-moss text-moss bg-transparent focus-visible:ring-moss disabled:opacity-50',
+    'border border-moss text-moss bg-transparent hover:bg-moss-soft focus-visible:ring-moss disabled:opacity-50 transition-colors duration-200',
   ghost:
-    'text-ink-soft bg-transparent focus-visible:ring-moss disabled:opacity-40',
+    'text-ink-soft bg-transparent hover:text-ink focus-visible:ring-moss disabled:opacity-40 transition-colors duration-200',
   danger:
-    'border border-rust text-rust bg-transparent focus-visible:ring-rust disabled:opacity-50',
+    'border border-rust text-rust bg-transparent hover:bg-rust-soft focus-visible:ring-rust disabled:opacity-50 transition-colors duration-200',
 }
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  md: 'px-5 py-3 text-sm rounded-xl',
-  sm: 'px-3 py-2 text-xs rounded-xl',
+  md: 'px-5 py-3 text-sm rounded-xl min-h-[44px]',
+  sm: 'px-3 py-2 text-xs rounded-xl min-h-[36px]',
 }
 
 export default function Button({
@@ -52,7 +52,7 @@ export default function Button({
       type="button"
       {...rest}
       className={[
-        'inline-flex items-center justify-center font-sans transition-colors',
+        'inline-flex items-center justify-center font-sans',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset',
         VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],

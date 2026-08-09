@@ -21,7 +21,8 @@ export default function AppShell() {
 
   return (
     <>
-      <div className="pb-20">
+      {/* pb-28 gives enough clearance for the floating glass nav pill */}
+      <div className="pb-28">
         <Outlet />
       </div>
       <BottomNav />

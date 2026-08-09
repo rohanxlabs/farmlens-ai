@@ -144,22 +144,36 @@ export default function Profile() {
   if (dataLoading) return <PageLoader />
 
   return (
-    <div className="min-h-screen bg-paper pb-24">
+    <div
+      className="min-h-screen pb-28"
+      style={{
+        background: 'radial-gradient(circle at 10% 0%, rgba(92, 130, 91, 0.07), transparent 30%), #F3F0E7',
+      }}
+    >
 
-      {/* ── Gradient profile header ───────────────────────────────────────── */}
+      {/* ── Profile header — glass treatment ─────────────────────────────── */}
       <div
-        className="px-6 pt-12 pb-5 text-center"
-        style={{ background: 'linear-gradient(180deg, #E1E8D8 0%, #F1EDE3 88%)' }}
+        className="px-6 pt-12 pb-6 text-center relative overflow-hidden"
+        style={{
+          background: 'linear-gradient(180deg, rgba(220,232,216,0.70) 0%, rgba(243,240,231,0.40) 100%)',
+          backdropFilter: 'blur(18px)',
+          WebkitBackdropFilter: 'blur(18px)',
+          borderBottom: '1px solid rgba(23,59,42,0.08)',
+        }}
       >
         {/* Avatar */}
         <div
-          className="w-16 h-16 rounded-full bg-moss-deep flex items-center justify-center mx-auto mb-2.5"
-          style={{ border: '3px solid #FBF8F0', boxShadow: '0 8px 20px rgba(0,0,0,.14)' }}
+          className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-3"
+          style={{
+            background: '#173B2A',
+            border: '3px solid rgba(255,255,255,0.80)',
+            boxShadow: '0 8px 24px rgba(23,59,42,0.25)',
+          }}
         >
-          <span className="font-display text-[24px] font-semibold text-paper-card">{avatarLetter}</span>
+          <span className="font-display text-[24px] font-semibold" style={{ color: '#FBFAF5' }}>{avatarLetter}</span>
         </div>
 
-        <h1 className="font-display text-[18px] font-semibold text-ink capitalize">{displayName}</h1>
+        <h1 className="font-display text-[19px] font-semibold text-ink capitalize">{displayName}</h1>
         {memberSince && (
           <p className="font-sans text-[11.5px] text-ink-soft mt-0.5">Member since {memberSince}</p>
         )}
@@ -172,7 +186,7 @@ export default function Profile() {
           { v: scanCount,                                                         l: 'Scans'      },
           { v: totalAcreage > 0 ? `${totalAcreage.toFixed(1)} ac` : '—',         l: 'Total area' },
         ].map(({ v, l }) => (
-          <div key={l} className="bg-paper-card border border-line rounded-2xl py-3 px-2 text-center">
+          <div key={l} className="card py-3 px-2 text-center">
             <div className="font-display text-[17px] font-semibold text-ink">{v}</div>
             <div className="font-mono text-[8px] uppercase text-ink-soft mt-0.5 tracking-wide">{l}</div>
           </div>
@@ -276,17 +290,16 @@ export default function Profile() {
         <p className="font-mono text-[9.5px] uppercase tracking-widest text-ink-soft mb-2">Account</p>
         <div className="overflow-hidden rounded-2xl border border-line">
           <SettingRow
-            icon="👤"
-            label="Edit profile"
-            value="›"
-            onTap={() => {/* future */}}
+            icon="✉️"
+            label="Email"
+            value={user?.email ?? '—'}
             position="top"
           />
           <SettingRow
-            icon="🔒"
-            label="Privacy & data"
-            value="›"
-            onTap={() => {/* future */}}
+            icon="🌾"
+            label="Manage fields"
+            value={`${fieldCount} field${fieldCount !== 1 ? 's' : ''} ›`}
+            onTap={() => navigate('/field-setup')}
             position="bottom"
           />
         </div>
@@ -297,7 +310,8 @@ export default function Profile() {
         <button
           type="button"
           onClick={handleLogOut}
-          className="w-full text-center font-sans text-[12px] font-semibold text-rust py-3.5 focus-visible:outline-none"
+          className="w-full text-center font-sans text-[12px] font-semibold py-3.5 focus-visible:outline-none rounded-xl transition-colors duration-200"
+          style={{ color: '#A94D3F' }}
         >
           Log out
         </button>
