@@ -6,6 +6,7 @@ import { DISEASE_ANALYSIS_PROMPT, DISEASE_ANALYSIS_PROMPT_VERSION } from '../pro
 import { logAiCall } from './aiCallLogger';
 import { hashImageBuffer, getCachedResult, setCachedResult } from './scanCache';
 import { applySafetyFilter } from './aiSafetyFilter';
+import { retrieveRelevant } from './retrieval';
 import logger from './logger';
 
 // Re-export the type so callers that imported it from here continue to work
@@ -247,6 +248,50 @@ async function callOpenRouter(
 
 // ── Public entry point ────────────────────────────────────────────────────────
 
+// ── RAG grounding ─────────────────────────────────────────────────────────────
+
+/**
+ * Augments a disease analysis result with RAG-retrieved knowledge chunks.
+ * Retrieves top-3 chunks for "<disease> treatment" and appends them as
+ * additional context to the description and records the source files.
+ *
+ * Only runs for actionable disease results — not for "Healthy" or
+ * "Not a crop image", which need no treatment grounding.
+ */
+async function augmentWithKnowledge(
+  result: DiseaseAnalysis,
+  userId?: string
+): Promise<DiseaseAnalysis> {
+  const skipDiseases = ['Healthy', 'Not a crop image'];
+  if (skipDiseases.some(d => result.disease.toLowerCase().includes(d.toLowerCase()))) {
+    return result;
+  }
+
+  const query = `${result.disease} treatment management`;
+  const chunks = await retrieveRelevant(query, 3, userId);
+
+  if (chunks.length === 0) {
+    return result;
+  }
+
+  const sources = [...new Set(chunks.map(c => c.source_file))];
+
+  // Append a concise knowledge note to the description so the LLM-generated
+  // description is grounded by reference content. The treatment fields
+  // themselves are not overwritten — the safety filter still governs them.
+  const knowledgeContext = chunks
+    .map(c => `[${c.source_file}] ${c.content.slice(0, 300)}`)
+    .join('\n---\n');
+
+  const augmentedDescription =
+    result.description +
+    `\n\nReference context from knowledge base:\n${knowledgeContext}`;
+
+  return { ...result, description: augmentedDescription, sources };
+}
+
+// ── Public entry point ────────────────────────────────────────────────────────
+
 export async function analyzeImage(
   imageBuffer: Buffer,
   mimeType: string,
@@ -280,11 +325,21 @@ export async function analyzeImage(
       if (model !== modelsToTry[0]) {
         logger.info({ model, userId }, 'Image analysis succeeded with fallback model');
       }
+
+      // ── RAG augmentation ─────────────────────────────────────────────────
+      // Retrieve relevant treatment knowledge and annotate the result with
+      // source citations. Failures are silent — the scan result is returned
+      // as-is without knowledge grounding if retrieval is unavailable.
+      const augmented = await augmentWithKnowledge(result, userId).catch(err => {
+        logger.warn({ err }, 'Knowledge augmentation failed — returning unaugmented result');
+        return result;
+      });
+
       // Store in cache before returning (async — don't await to keep response fast)
-      setCachedResult(imageHash, result).catch(err =>
+      setCachedResult(imageHash, augmented).catch(err =>
         logger.warn({ err }, 'Failed to store result in scan_cache')
       );
-      return result;
+      return augmented;
     } catch (err) {
       const axiosErr = err as AxiosError<OpenRouterErrorBody>;
       const status: number | undefined = axiosErr.response?.data?.error?.code;

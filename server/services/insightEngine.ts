@@ -1,3 +1,18 @@
+/**
+ * Insight Engine — deterministic rule-based insight generator.
+ *
+ * Design: Insights are triggered deterministically for traceability and cost
+ * control; narration is LLM-generated for natural language quality.
+ *
+ * Each rule produces a structured `Insight` object containing the exact
+ * threshold values and raw metrics that caused it to fire (`ruleTriggered`).
+ * This field is kept in the persisted record for debugging and audit purposes.
+ * The `narrative` field is populated separately by insightNarrator.ts, which
+ * calls an LLM with the structured trigger as grounding context so the model
+ * cannot invent numbers — it can only restate and contextualise real values.
+ * If the LLM call fails, `narrative` falls back to the static `message` string
+ * already present here, so the feature never breaks for the end user.
+ */
 import type { WeatherData } from './weather'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -21,10 +36,40 @@ export interface InsightScan {
 export interface Insight {
   type: 'warn' | 'info' | 'water'
   message: string
+  /** Human-readable explanation of exactly which threshold fired and what the
+   *  raw metric values were.  Kept in the DB record for traceability. */
   whyText: string
+  /** Structured machine-readable trigger used as grounding context for the
+   *  LLM narrator so it cannot invent numbers. */
+  ruleTriggered: RuleTrigger
   signals: string[]
   confidence: number
   fieldId: string | null
+  /** LLM-generated farmer-facing narration.  Populated by insightNarrator.ts
+   *  after the rule engine runs; falls back to `message` if the LLM fails. */
+  narrative?: string
+}
+
+/**
+ * Structured description of the deterministic trigger that fired.
+ * All numeric fields are the real values from the input — never invented.
+ */
+export interface RuleTrigger {
+  rule: 'repeated_disease' | 'rain_expected' | 'skip_irrigation' | 'health_score_drop'
+  fieldName?: string
+  fieldId?: string
+  /** For rule=repeated_disease */
+  recentDiseases?: string[]
+  recentSeverities?: string[]
+  escalating?: boolean
+  consecutiveAlertCount?: number
+  /** For rule=rain_expected / skip_irrigation */
+  precipitationProbability?: number
+  humidity?: number
+  /** For rule=health_score_drop */
+  previousHealthScore?: number
+  currentHealthScore?: number
+  healthScoreDelta?: number
 }
 
 // ── Severity ranking (used to detect escalating trend) ───────────────────────
@@ -82,6 +127,15 @@ export function generateInsights(
       whyText: escalating
         ? `Last ${recent.length} scans show escalating severity: ${recent.map(s => s.severity).join(' → ')}. Most recent disease: ${recent[0].disease}.`
         : `${consecutiveAlertCount} of the last ${recent.length} scans detected ${recent.filter(s => s.disease !== 'Healthy').map(s => s.disease).join(', ')}.`,
+      ruleTriggered: {
+        rule: 'repeated_disease',
+        fieldName: field.name,
+        fieldId: field.id,
+        recentDiseases: recent.map(s => s.disease),
+        recentSeverities: recent.map(s => s.severity),
+        escalating,
+        consecutiveAlertCount,
+      },
       signals: ['📋 Scan history'],
       confidence,
       fieldId: field.id,
@@ -95,6 +149,10 @@ export function generateInsights(
       type: 'info',
       message: `Rain expected — consider delaying field operations`,
       whyText: `Current precipitation probability is ${precip}%, which is above the 60% advisory threshold. Rain may interfere with spraying, harvesting, or sowing.`,
+      ruleTriggered: {
+        rule: 'rain_expected',
+        precipitationProbability: precip,
+      },
       signals: ['🌦 Weather forecast'],
       confidence: precip, // real probability from the weather API — not invented
       fieldId: null,
@@ -116,6 +174,11 @@ export function generateInsights(
       type: 'water',
       message: `Skip irrigation today — rain and high humidity forecast`,
       whyText: `Precipitation probability is ${precip}% and humidity is ${weather.humidity}%. Both are above their thresholds (60% / 50%), making additional irrigation unnecessary and potentially harmful.`,
+      ruleTriggered: {
+        rule: 'skip_irrigation',
+        precipitationProbability: precip,
+        humidity: weather.humidity,
+      },
       signals: ['🌦 Weather forecast', '💧 Humidity'],
       confidence,
       fieldId: null,
@@ -136,6 +199,14 @@ export function generateInsights(
       type: 'warn',
       message: `${field.name}: health score dropped by ${delta.toFixed(1)} points`,
       whyText: `Health score changed from ${previous} → ${current} on the last scan-based refresh. A sustained drop may indicate emerging disease pressure, water stress, or soil degradation.`,
+      ruleTriggered: {
+        rule: 'health_score_drop',
+        fieldName: field.name,
+        fieldId: field.id,
+        previousHealthScore: previous,
+        currentHealthScore: current,
+        healthScoreDelta: delta,
+      },
       signals: ['📊 Scan-based health score'],
       confidence: Math.round(confidence),
       fieldId: field.id,

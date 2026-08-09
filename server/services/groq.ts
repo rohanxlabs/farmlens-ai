@@ -1,5 +1,8 @@
 import Groq from 'groq-sdk'
 import { analyzeImage as analyzeImageOpenRouter } from './openrouter'
+import { logAiCall } from './aiCallLogger'
+import type { ToolContext } from './chatTools'
+import { CHAT_TOOL_DEFINITIONS, executeTool } from './chatTools'
 
 function getClient(): Groq {
   const apiKey = process.env.GROQ_API_KEY
@@ -24,6 +27,127 @@ export async function chatCompletion(messages: ChatMessage[]): Promise<string> {
     max_tokens: 300
   })
   return completion.choices[0]?.message?.content || 'Sorry, I could not generate a response.'
+}
+
+// ── Agentic tool-calling loop ─────────────────────────────────────────────────
+
+const CHAT_MODEL = () => process.env.GROQ_CHAT_MODEL || 'llama-3.3-70b-versatile'
+const MAX_TOOL_ITERATIONS = 3
+
+/**
+ * Sends `messages` to the model with the standard chat tools available.
+ * If the model requests tool calls the executor is invoked, the result is
+ * appended, and the model is called again — up to MAX_TOOL_ITERATIONS times.
+ *
+ * Each API call (including tool-augmented ones) is logged to `ai_calls` using
+ * the same logAiCall pattern as analyzeImage.
+ */
+export async function chatCompletionWithTools(
+  messages: ChatMessage[],
+  ctx: ToolContext
+): Promise<string> {
+  const groq = getClient()
+  const model = CHAT_MODEL()
+
+  // Build a mutable message list that the Groq SDK accepts
+  type GroqMessage = Groq.Chat.Completions.ChatCompletionMessageParam
+  const msgs: GroqMessage[] = messages as GroqMessage[]
+
+  for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration++) {
+    const t0 = Date.now()
+    let completion: Groq.Chat.Completions.ChatCompletion
+    let callSuccess = true
+    let callError: string | undefined
+
+    try {
+      completion = await groq.chat.completions.create({
+        model,
+        messages: msgs,
+        tools: CHAT_TOOL_DEFINITIONS,
+        tool_choice: 'auto',
+        max_tokens: 600
+      })
+    } catch (err) {
+      callSuccess = false
+      callError = err instanceof Error ? err.message : String(err)
+      logAiCall({
+        userId: ctx.userId,
+        callType: 'chat_with_tools',
+        model,
+        promptVersion: `iteration-${iteration}`,
+        success: false,
+        latencyMs: Date.now() - t0,
+        errorMessage: callError
+      })
+      throw err
+    }
+
+    const latencyMs = Date.now() - t0
+    const choice = completion.choices[0]
+
+    logAiCall({
+      userId: ctx.userId,
+      callType: 'chat_with_tools',
+      model,
+      promptVersion: `iteration-${iteration}`,
+      success: callSuccess,
+      latencyMs,
+      errorMessage: callError
+    })
+
+    // No tool calls requested — return the final reply
+    if (choice.finish_reason !== 'tool_calls' || !choice.message.tool_calls?.length) {
+      return choice.message.content || 'Sorry, I could not generate a response.'
+    }
+
+    // Append the assistant's tool-call turn to the conversation
+    msgs.push(choice.message as GroqMessage)
+
+    // Execute each requested tool and append results
+    for (const toolCall of choice.message.tool_calls) {
+      const toolT0 = Date.now()
+      let toolResult: string
+      try {
+        const args = JSON.parse(toolCall.function.arguments || '{}') as Record<string, unknown>
+        toolResult = await executeTool(toolCall.function.name, args, ctx)
+      } catch (err) {
+        toolResult = JSON.stringify({ error: err instanceof Error ? err.message : String(err) })
+      }
+      const toolLatency = Date.now() - toolT0
+
+      logAiCall({
+        userId: ctx.userId,
+        callType: `tool_call:${toolCall.function.name}`,
+        model,
+        promptVersion: 'v1',
+        success: true,
+        latencyMs: toolLatency
+      })
+
+      msgs.push({
+        role: 'tool',
+        tool_call_id: toolCall.id,
+        content: toolResult
+      })
+    }
+  }
+
+  // Reached iteration cap — do one final call without tools to force a reply
+  const t0 = Date.now()
+  const fallback = await groq.chat.completions.create({
+    model,
+    messages: msgs,
+    max_tokens: 600
+  })
+  logAiCall({
+    userId: ctx.userId,
+    callType: 'chat_with_tools',
+    model,
+    promptVersion: `iteration-${MAX_TOOL_ITERATIONS}-final`,
+    success: true,
+    latencyMs: Date.now() - t0
+  })
+  return fallback.choices[0]?.message?.content || 'Sorry, I could not generate a response.'
 }
 
 // ── Vision / Crop Analysis — delegated to OpenRouter ─────────────────────────

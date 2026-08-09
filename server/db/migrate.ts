@@ -307,6 +307,37 @@ const MIGRATIONS: Migration[] = [
     `CREATE INDEX IF NOT EXISTS idx_scan_cache_expires_at ON scan_cache (expires_at)`
     ],
   },
+  {
+    version: '0023_pgvector_knowledge_chunks',
+    description: 'Enable pgvector extension and create knowledge_chunks table',
+    up: [
+      // pgvector must be installed at the DB level; safe to run on Neon
+      `CREATE EXTENSION IF NOT EXISTS vector`,
+      `CREATE TABLE IF NOT EXISTS knowledge_chunks (
+        id          BIGSERIAL PRIMARY KEY,
+        source_file TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        content     TEXT NOT NULL,
+        embedding   vector(1536),
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (source_file, chunk_index)
+      )`,
+      // IVFFlat index — approximate nearest-neighbour search using cosine distance.
+      // 'lists' value of 10 is appropriate for a corpus of a few hundred chunks.
+      // Rebuild or VACUUM ANALYZE after bulk inserts to update the index.
+      `CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_embedding
+         ON knowledge_chunks USING ivfflat (embedding vector_cosine_ops)
+         WITH (lists = 10)`,
+    ],
+  },
+  {
+    version: '0024_insights_narrative_rule_triggered',
+    description: 'Add narrative (TEXT) and rule_triggered (JSONB) columns to insights',
+    up: [
+      `ALTER TABLE insights ADD COLUMN IF NOT EXISTS narrative TEXT`,
+      `ALTER TABLE insights ADD COLUMN IF NOT EXISTS rule_triggered JSONB`,
+    ],
+  },
 ]
 
 // ── Runner ─────────────────────────────────────────────────────────────────────

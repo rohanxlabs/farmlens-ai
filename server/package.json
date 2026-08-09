@@ -11,7 +11,8 @@
     "lint": "eslint . --ext .ts",
     "test": "jest",
     "test:watch": "jest --watch",
-    "eval:vision": "tsx scripts/evalVision.ts"
+    "eval:vision": "tsx --tsconfig tsconfig.scripts.json scripts/evalVision.ts",
+    "ingest:knowledge": "tsx --tsconfig tsconfig.scripts.json scripts/ingestKnowledge.ts"
   },
   "dependencies": {
     "@types/cors": "^2.8.17",
@@ -32,6 +33,7 @@
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^9.0.4",
     "pg": "^8.22.0",
+    "pgvector": "^0.3.0",
     "pino": "^10.3.1",
     "pino-http": "^11.0.0",
     "rate-limit-redis": "^6.0.1",

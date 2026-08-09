@@ -5,6 +5,7 @@ import { getFields } from '../services/fieldRepository'
 import { getScans } from '../db'
 import { fetchWeather } from '../services/weather'
 import { generateInsights } from '../services/insightEngine'
+import { narrateInsight } from '../services/insightNarrator'
 import { saveInsights, getInsights } from '../services/insightRepository'
 import logger from '../services/logger'
 
@@ -45,7 +46,16 @@ router.post('/generate', requireAuth, async (req: AuthedRequest, res) => {
       }
     }
 
-    const insights = generateInsights(fields, scans, weather)
+    const rawInsights = generateInsights(fields, scans, weather)
+
+    // Narrate each insight concurrently — failures produce the static fallback
+    const insights = await Promise.all(
+      rawInsights.map(async (ins) => {
+        const narrative = await narrateInsight(ins.ruleTriggered, ins.message, userId)
+        return { ...ins, narrative }
+      })
+    )
+
     await saveInsights(userId, insights)
 
     // Return the freshly generated insights from the DB so created_at is accurate

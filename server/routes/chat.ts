@@ -1,8 +1,8 @@
 import express from 'express'
 import rateLimit from 'express-rate-limit'
-import type { ChatMessage } from '../services/groq';
-import { chatCompletion } from '../services/groq'
-import type { AuthedRequest } from '../middleware/auth';
+import type { ChatMessage } from '../services/groq'
+import { chatCompletionWithTools } from '../services/groq'
+import type { AuthedRequest } from '../middleware/auth'
 import { requireAuth } from '../middleware/auth'
 import logger from '../services/logger'
 import { getRateLimitStore } from '../services/rateLimitStore'
@@ -58,14 +58,27 @@ router.post('/', chatRateLimit, requireAuth, chatUserRateLimit, async (req, res)
         content: String(msg.content).slice(0, MAX_CONTENT_LENGTH)
       }))
 
+    const { lat, lon } = req.body as { lat?: unknown; lon?: unknown }
+    const latNum = typeof lat === 'number' ? lat : undefined
+    const lonNum = typeof lon === 'number' ? lon : undefined
+
+    const authedReq = req as AuthedRequest
+    const userId = authedReq.user!.id
+
     const messages: ChatMessage[] = [
       {
         role: 'system',
         content: `You are an expert AI Farm Advisor with deep knowledge of crop diseases, soil health, irrigation, seasonal farming, pest control, and organic/conventional farming practices.
 
-Keep responses concise (2-4 sentences), practical, and farmer-friendly.
+You have access to the following tools to fetch real data for this user:
+- get_field_health: retrieves health scores and crop details for the user's fields
+- get_recent_scans: retrieves recent disease scan results for the user's crops
+- get_weather_forecast: retrieves current weather and 7-day forecast for the user's location
+- search_knowledge_base: searches a curated agricultural knowledge base for treatment protocols, fungicide programmes, safe dosing, IPM strategies, and resistance management guides
 
-Always give actionable advice.`
+Before answering any question about the user's specific fields, crops, diseases, or local weather, call the relevant tool to get accurate data rather than guessing or giving generic advice. When answering questions about treatment options, fungicide dosing, or disease management, call search_knowledge_base first to ground your answer in reference information. When you use search_knowledge_base results, cite the source file names in your response so the user can verify the information.
+
+Keep responses concise (2-4 sentences), practical, and farmer-friendly. Always give actionable advice.`
       },
       ...sanitisedHistory,
       {
@@ -74,7 +87,7 @@ Always give actionable advice.`
       }
     ]
 
-    const reply = await chatCompletion(messages)
+    const reply = await chatCompletionWithTools(messages, { userId, lat: latNum, lon: lonNum })
     res.json({ reply })
   } catch (err) {
     logger.error({ err }, 'Chat error')

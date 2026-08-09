@@ -1,243 +1,266 @@
-# 🌿 FarmLens AI
+# FarmLens AI
 
-> Upload a crop photo. Get an instant AI-powered disease diagnosis and treatment plan.
-
-FarmLens AI is an agriculture-focused AI SaaS that helps farmers identify crop diseases early and get actionable treatment recommendations — powered by Google Gemini Vision via OpenRouter.
+FarmLens AI is a full-stack crop-disease diagnostic tool for smallholder farmers. A user photographs a crop leaf, the server runs a structured-output vision pipeline against a fallback chain of free vision models, applies a domain-specific safety filter, augments the diagnosis with retrieved treatment literature via pgvector, and returns a confidence-calibrated result. An agentic chat interface gives the same user access to their field health data, weather forecasts, and the same knowledge base through four tool calls. A deterministic rule engine plus an LLM narration layer generates an "AI Insights" feed that is both cheap/traceable and natural-language readable.
 
 ---
 
-## 🚀 Live Demo
+## Architecture
 
-`https://farmlens-ai.onrender.com` *(deploy in progress — clone and run locally with the steps below)*
+```
+Browser / PWA
+      │  multipart image / chat message / insights generate
+      ▼
+Express API  (JWT auth · Helmet CSP · rate-limiting · pino structured log)
+      │
+      ├─► Vision pipeline  (POST /api/analyze)
+      │         │
+      │         ├─ sharp  resize + JPEG normalise
+      │         ├─ SHA-256 scan_cache lookup (Postgres)    ← skip if hit
+      │         ├─ callOpenRouter()  model fallback chain
+      │         │       paid model → gemma-4-26b → gemma-4-31b → nemotron-nano
+      │         ├─ Zod schema validate → one self-repair attempt on failure
+      │         ├─ aiSafetyFilter()  banned-ingredient + implausible-dose check
+      │         ├─ augmentWithKnowledge()  pgvector cosine search → sources[]
+      │         └─ saveScan() + refreshHealthScore()
+      │
+      ├─► Agentic chat  (POST /api/chat)
+      │         │
+      │         └─ Groq llama-3.3-70b-versatile  tool-calling loop (max 3 iter.)
+      │               ├─ get_field_health      → fields + scan summary
+      │               ├─ get_recent_scans      → scan history
+      │               ├─ get_weather_forecast  → Open-Meteo current + 7-day
+      │               └─ search_knowledge_base → pgvector top-3 chunks + sources
+      │
+      ├─► Insight engine  (POST /api/insights/generate)
+      │         │
+      │         ├─ generateInsights()   deterministic rules → RuleTrigger structs
+      │         ├─ narrateInsight()     OpenRouter LLM → farmer-facing text
+      │         │       fallback: static template string if LLM call fails
+      │         └─ saveInsights()       persist rule_triggered (JSONB) + narrative
+      │
+      └─► Retrieval  (used internally by vision + chat)
+                │
+                └─ embedText()    OpenRouter text-embedding-3-small (1536-dim)
+                   retrieveRelevant()  SELECT … ORDER BY embedding <=> $1::vector
+
+Neon PostgreSQL + pgvector
+  tables: users · scans · fields · insights · ai_calls · scan_cache
+          knowledge_chunks(source_file, chunk_index, content, embedding vector(1536))
+          schema_migrations  (forward-only migration runner, no external tool)
+```
 
 ---
 
-## 🎯 The Problem
+## AI Engineering Decisions
 
-Farmers lose 20–40% of their yield every season due to late or wrong crop disease diagnosis. Most rely on guesswork or wait days for an agronomist visit. By then, the disease has spread.
+Each decision below states what was chosen, what was explicitly rejected, and the reason. These are traceable to specific files.
 
-## ✅ The Solution
+### (a) Multi-model fallback chain over single-provider lock-in
 
-Upload a photo of your crop → FarmLens AI identifies the disease, confidence level, and gives a precise treatment recommendation in seconds.
+**Chosen**: [`openrouter.ts`](server/services/openrouter.ts) maintains an ordered model list built at runtime from env vars. If `OPENROUTER_PAID_MODEL` is set (e.g. `google/gemini-2.0-flash-001`), it runs first. On HTTP 429 or 404 from that model it falls through to three free-tier fallbacks (`gemma-4-26b`, `gemma-4-31b`, `nemotron-nano`). Each model failure is logged to `ai_calls` with latency and error code.
+
+**Rejected**: hard-coding a single provider (e.g. `google/gemini-2.0-flash-001` only). Free-tier models are rate-limited at low traffic; a single-model approach would make the scan feature unavailable whenever the model's quota resets.
+
+**Also rejected**: silent retry-on-any-error. The fallback only triggers on 429 / 404 — authentication errors and malformed-request errors surface immediately rather than exhausting the model list and wasting quota.
+
+### (b) Deterministic rule triggering + LLM narration over pure-LLM insights
+
+**Chosen**: [`insightEngine.ts`](server/services/insightEngine.ts) fires rules against exact threshold values (`precipitationProbability > 60`, severity rank comparison, `health_score` delta). Each rule produces a typed `RuleTrigger` struct containing only real measured values. [`insightNarrator.ts`](server/services/insightNarrator.ts) passes that struct to an LLM with an explicit instruction not to invent numbers, producing natural-language text grounded in the actual metrics.
+
+**Rejected**: asking an LLM to both decide *whether* to fire an insight and *what to say*. That approach is non-deterministic at the trigger level (the same weather data might or might not produce an insight across calls), untestable (no ground truth to assert against), and expensive (every dashboard load would require an LLM call). The current design has zero LLM calls for the rule layer — it is unit-tested like any other business logic.
+
+**Rejected for narration**: permanently static template strings. They are kept as the fallback but are not sufficient as the primary surface — they read as system messages, not as advice.
+
+### (c) Domain-specific safety filter over relying on model refusals
+
+**Chosen**: [`aiSafetyFilter.ts`](server/services/aiSafetyFilter.ts) runs before any AI-generated treatment reaches the client. It checks the recommended pesticide against a 29-entry list of globally banned or severely restricted active ingredients (Rotterdam Convention / Stockholm Convention / EU Regulation 1107/2009 / WHO Class Ia/Ib), and applies a regex to reject implausibly high concentration strings (≥ 100 g or ml per litre). A blocked result returns the diagnosis intact but replaces the treatment with "Consult your local agricultural extension officer."
+
+**Rejected**: relying on the model's built-in refusals. Free-tier and fine-tuned open-weight models have inconsistent refusal behaviour for domain-specific chemical names. A `carbofuran`-based recommendation would not reliably trigger a refusal but is acutely hazardous.
+
+**Rejected**: blocking the entire response on a bad treatment. The disease label and confidence score remain useful even when the treatment recommendation cannot be trusted.
+
+### (d) pgvector on existing Postgres over a separate vector DB
+
+**Chosen**: migration `0023` adds `CREATE EXTENSION IF NOT EXISTS vector` to the existing Neon Postgres instance and creates a `knowledge_chunks` table with a `vector(1536)` embedding column and an IVFFlat cosine index. [`retrieval.ts`](server/services/retrieval.ts) queries it with pgvector's `<=>` operator.
+
+**Rejected**: adding Pinecone, Weaviate, or Qdrant as a second infrastructure dependency. The knowledge corpus is 54 chunks (18 documents × ~3 chunks each). IVFFlat with `lists=10` is more than adequate at this scale. Adding a managed vector DB would require a second API key, a second connection pool, a separate billing account, and a separate failure mode.
+
+**Rejected**: storing embeddings in a flat JSON file with in-process cosine search. That approach doesn't scale to a larger corpus, doesn't survive restarts without re-loading, and doesn't allow the SQL-based filtering that future versions will need (e.g. `WHERE crop_type = 'rice'`).
+
+### (e) Per-request tool context scoped to the authenticated user
+
+**Chosen**: the [`ToolContext`](server/services/chatTools.ts) object passed to every `executeTool` call carries the `userId` from the verified JWT. Every tool — `get_field_health`, `get_recent_scans`, `get_weather_forecast`, `search_knowledge_base` — scopes its query to that user. A user can never receive another user's field data through a tool call, regardless of what the LLM requests.
+
+**Rejected**: a global tool context or passing raw user input as a field ID without ownership verification. `getField(ctx.userId, fieldId)` in the executor returns `null` if the field belongs to a different user; the tool returns an error string rather than the field data.
 
 ---
 
-## ✨ Features
+## Eval Results
 
-- 📸 **Crop Disease Scanner** — Upload any crop photo, get instant AI diagnosis with confidence score and treatment plan
-- 🗺️ **Interactive Farm Map** — Visualise all fields and their live health scores on a map
-- 📊 **Scan History** — Browse past scans, filter by field, see disease trends over time
-- 🤖 **AI Farm Advisor Chat** — Conversational assistant for crop, soil, irrigation, and pest advice
-- 🌦️ **Weather-based Recommendations** — Open-Meteo integration with real-time irrigation and spray advisories
-- 📈 **AI Insights Feed** — Automatically generated actionable insights from scan and weather data
-- 🔐 **User Accounts** — JWT + refresh-token auth, email verification, and password reset
-- 📱 **Mobile-first PWA** — Installable, works offline for core features, no app store needed
+Eval run: **2026-08-08**, 8 labeled images, 3 runs per image.  
+Run with: `npm run eval:vision` in `server/` (see [`server/eval/README.md`](server/eval/README.md)).
 
----
+> Note: eval images are gitignored. The numbers below are from the recorded run in `server/eval/results/2026-08-08T17-29-40-612Z.json`. Cotton bacterial blight was misclassified as "Not a crop image" by the model serving that run — the image itself may be out-of-distribution for these free-tier models.
 
-## 🛠️ Tech Stack
+### Per-image results
 
-| Layer | Technology |
+| Image | Expected | Got (majority) | Disease match | Severity match | Consistent (3/3 agree) |
+|---|---|---|---|---|---|
+| tomato_early_blight_01.jpg | Early Blight / Medium | Early Blight / Medium | ✓ | ✓ | ✓ |
+| tomato_late_blight_01.jpg | Late Blight / High | Bacterial Soft Rot / High | ✗ | ✓ | ✓ |
+| wheat_rust_01.jpg | Wheat Rust / Medium | Early Blight / Medium | ✗ | ✓ | ✗ |
+| corn_northern_leaf_blight_01.jpg | Northern Leaf Blight / Low | Corn Leaf Blight (Exserohilum) / High | ✗† | ✗ | ✓ |
+| cotton_bacterial_blight_01.jpg | Bacterial Blight / High | Not a crop image / None | ✗ | ✗ | ✓ |
+| rice_blast_01.jpg | Rice Blast / Medium | Helminthosporium leaf spot / Low | ✗ | ✗ | ✓ |
+| healthy_tomato_01.jpg | Healthy / None | Healthy / None | ✓ | ✓ | ✓ |
+| healthy_wheat_01.jpg | Healthy / None | Healthy / None | ✓ | ✓ | ✓ |
+
+† Corn leaf blight is the correct genus (*Exserohilum turcicum*) — label mismatch is a naming discrepancy.
+
+### Summary
+
+| Metric | Value |
 |---|---|
-| Frontend | React 18 + Vite + TypeScript (strict) |
-| Styling | Tailwind CSS |
-| Backend | Node.js + Express + TypeScript (strict) |
-| AI Vision | OpenRouter → Gemini Flash 1.5 |
-| AI Chat | OpenRouter → Groq / Mistral |
-| Database | Neon PostgreSQL (serverless) |
-| Auth | JWT (access) + HttpOnly cookie (refresh) + bcryptjs |
-| Weather | Open-Meteo (free, no API key) |
-| Validation | Zod (server-side schema enforcement) |
-| Linting | ESLint flat config + typescript-eslint + react-hooks |
-| Testing | Vitest (client) + Jest + Supertest (server) |
-| Deployment | Render |
+| Disease + severity accuracy | 3 / 8 (37.5%) |
+| Run-to-run consistency (all 3 runs agree) | 7 / 8 (87.5%) |
+
+### Per-model latency (logged calls only)
+
+| Model | Calls logged | Avg latency |
+|---|---|---|
+| google/gemma-4-26b-a4b-it:free | 12 | ~19 800 ms |
+| nvidia/nemotron-nano-12b-v2-vl:free | 1 | ~6 400 ms |
+
+Latency is dominated by free-tier model queuing, not compute. Setting `OPENROUTER_PAID_MODEL` in `.env` reduces typical latency to 2–4 s.
+
+**Interpretation**: accuracy on strictly out-of-distribution images from the free-tier model pool is low. The harness exists specifically to measure this gap and motivate the paid-model configuration. Healthy-vs-diseased classification is reliable (2/2 correct, all consistent). The self-repair path (Zod validation failure → second LLM call) is not exercised here because all calls returned valid JSON on the first attempt.
 
 ---
 
-## 📁 Project Structure
+## Tech Stack
 
-```
-farmlens-ai/
-├── client/                    # React frontend (Vite + TypeScript)
-│   ├── src/
-│   │   ├── components/        # UploadCard, ResultCard, ScanningLoader, BottomNav, …
-│   │   ├── components/ui/     # Pill, Chip, TrendChart, PageLoader, …
-│   │   ├── context/           # AuthContext.tsx — JWT auth state + refresh loop
-│   │   ├── hooks/             # useScanAnalysis, useWeatherLocation
-│   │   ├── lib/               # api.ts — authFetch + token store
-│   │   └── pages/             # Dashboard, FarmMap, FieldDetail, InsightsFeed,
-│   │                          #   ScanHistoryPage, WeatherDetail, Profile, FieldSetup, …
-│   ├── eslint.config.js       # ESLint flat config (TS + react-hooks)
-│   └── public/                # manifest.json, sw.js (PWA)
-├── server/                    # Express backend (TypeScript)
-│   ├── routes/                # analyze, auth, chat, fields, insights, settings, ai, …
-│   ├── services/              # openrouter, groq, fieldRepository, userRepository,
-│   │                          #   insightEngine, scanCache, loginThrottle, emailService,
-│   │                          #   authTokenStore, sessionToken, validation
-│   ├── middleware/             # auth.ts — requireAuth JWT middleware
-│   ├── db/                    # pool.ts — pg connection pool
-│   ├── prompts/               # diseaseAnalysis.ts — structured vision prompt
-│   ├── __tests__/             # Integration + unit tests (Jest + Supertest)
-│   ├── eslint.config.js       # ESLint flat config (TS strict)
-│   └── index.ts               # Express app entry point
-├── .env.example               # Environment variable template
-└── README.md
-```
+| Layer | Technology | Notes |
+|---|---|---|
+| Frontend | React 18 + Vite + TypeScript (strict) | PWA, installable |
+| Styling | Tailwind CSS | |
+| Backend | Node.js + Express + TypeScript (strict) | |
+| AI vision | OpenRouter fallback chain | paid → gemma-4-26b → gemma-4-31b → nemotron-nano |
+| AI chat | Groq `llama-3.3-70b-versatile` | tool-calling loop, max 3 iterations |
+| AI narration | OpenRouter (configurable) | insight narrator, falls back to static template |
+| Embeddings | OpenRouter `text-embedding-3-small` | 1536-dim, used for RAG retrieval |
+| Vector search | pgvector on Neon Postgres | IVFFlat cosine index, 54 chunks at ingestion |
+| Database | Neon PostgreSQL (serverless) | forward-only migration runner, no external tool |
+| Scan cache | Postgres `scan_cache` + in-memory LRU | SHA-256 key, 24 h TTL, DB-primary / mem-fallback |
+| Auth | JWT access token + HttpOnly refresh cookie | bcryptjs, token rotation, login throttle |
+| Email | Nodemailer / SMTP | verification + password reset; console fallback in dev |
+| Weather | Open-Meteo | no API key required |
+| Validation | Zod | schema enforcement on all AI responses |
+| Rate limiting | express-rate-limit | per-IP + per-user-ID layers; Redis-backed when `REDIS_URL` set |
+| Logging | pino + pino-http | structured JSON, request-ID correlation, redacted auth headers |
+| Testing | Jest + Supertest (server) · Vitest (client) | 199 server tests across 17 suites |
 
 ---
 
-## ⚙️ Setup & Run Locally
+## Setup & Run Locally
 
 ### Prerequisites
-- Node.js 18+
-- A free [OpenRouter API key](https://openrouter.ai) (Gemini Flash 1.5 is free-tier)
-- A [Neon](https://neon.tech) PostgreSQL database (free tier)
 
-### 1. Clone the repo
+- Node.js 18+
+- A [Neon](https://neon.tech) PostgreSQL database (free tier is sufficient)
+- An [OpenRouter](https://openrouter.ai) API key (required for vision analysis and embeddings)
+- A [Groq](https://console.groq.com) API key (required for chat)
+
+### 1. Clone
+
 ```bash
 git clone https://github.com/yourusername/farmlens-ai.git
 cd farmlens-ai
 ```
 
-### 2. Set up environment variables
+### 2. Environment variables
+
 ```bash
 cp .env.example .env
 ```
 
-Fill in your `.env` (see `.env.example` for all variables):
+Minimum required values:
+
 ```env
-OPENROUTER_API_KEY=your_openrouter_key_here
 DATABASE_URL=postgresql://user:password@host/dbname
-JWT_SECRET=a_long_random_secret_string
-JWT_REFRESH_SECRET=another_long_random_secret
-PORT=5000
-NODE_ENV=development
+JWT_SECRET=<64-byte hex string>
+REFRESH_TOKEN_SECRET=<64-byte hex string>
+OPENROUTER_API_KEY=<your key>
+GROQ_API_KEY=<your key>
+```
+
+Optional but recommended:
+
+```env
+# Runs this model first; falls back to free tier if rate-limited
+OPENROUTER_PAID_MODEL=google/gemini-2.0-flash-001
+
+# Use a separate narrator model (defaults to OPENROUTER_PAID_MODEL or gemma-4-31b:free)
+OPENROUTER_NARRATOR_MODEL=
+
+# Redis for shared rate-limit state across multiple instances
+REDIS_URL=redis://...
+```
+
+Generate secrets:
+```bash
+node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
 ```
 
 ### 3. Install dependencies
-```bash
-# Server
-cd server && npm install
 
-# Client
+```bash
+cd server && npm install
 cd ../client && npm install
 ```
 
 ### 4. Run locally
+
 ```bash
-# Terminal 1 — start backend
+# Terminal 1 — backend (auto-runs DB migrations on first start)
 cd server && npm run dev
 
-# Terminal 2 — start frontend
+# Terminal 2 — frontend
 cd client && npm run dev
 ```
 
 Open → `http://localhost:5173`
 
----
+The server runs DB migrations automatically on startup via `runMigrations()`. pgvector is enabled on the first start if the Neon plan supports it (all paid plans; free tier includes it).
 
-## 🔌 API Reference
+### 5. Seed the knowledge base
 
-### `POST /api/analyze`
-
-Analyzes a crop image and returns disease diagnosis. Requires authentication.
-
-**Request**
-```
-Content-Type: multipart/form-data
-Authorization: Bearer <access_token>
-Body: image (file), fieldId? (string)
+```bash
+cd server && npm run ingest:knowledge
 ```
 
-**Response**
-```json
-{
-  "disease": "Late Blight",
-  "confidence": 94,
-  "severity": "High",
-  "affectedArea": "~30% of leaf area",
-  "treatment": {
-    "pesticide": "Mancozeb",
-    "dosage": "2g per litre of water",
-    "schedule": "Spray every 7 days for 3 weeks"
-  },
-  "description": "Late blight is a serious disease caused by Phytophthora infestans..."
-}
+This chunks 18 markdown documents in `server/data/knowledge/`, embeds each chunk with `text-embedding-3-small`, and upserts into `knowledge_chunks`. Re-running is idempotent — unchanged chunks are skipped. Expected output: **54 rows** inserted on first run.
+
+### 6. Run the vision eval harness
+
+Place labeled crop images in `server/eval/images/` matching the filenames in `server/eval/manifest.json`, then:
+
+```bash
+cd server && npm run eval:vision
+# or with more runs per image:
+npm run eval:vision -- --runs=5
 ```
 
-### `POST /api/chat`
+Results are written to `server/eval/results/<timestamp>.json`.
 
-Farm advisor chat. Requires authentication.
+### 7. Run tests
 
-**Request**
-```json
-{ "message": "When should I irrigate my tomatoes?", "history": [] }
-```
-
-**Response**
-```json
-{ "reply": "Based on your field data..." }
+```bash
+cd server && npm test
+# 199 tests, 17 suites — all should pass without a live DB
 ```
 
 ---
 
-## 🗺️ Roadmap
+## License
 
-- [x] Project scaffold
-- [x] Image upload + Gemini Vision integration
-- [x] Disease result card UI with confidence bar
-- [x] Loading / scanning animation
-- [x] AI advisor chat (Groq)
-- [x] Weather-based recommendations (Open-Meteo)
-- [x] Scan history with Neon PostgreSQL
-- [x] User authentication (JWT + refresh tokens)
-- [x] Multi-field farm management (Farm Map, Field Detail)
-- [x] AI Insights feed (auto-generated from scan + weather data)
-- [x] Email verification + password reset
-- [x] Rate limiting + login throttling
-- [x] ESLint (flat config, TS strict + react-hooks)
-- [x] Test suites (Vitest + Jest/Supertest)
-- [x] PWA (installable, offline-ready)
-- [ ] Deploy to Render
-
----
-
-## 🧠 How It Works
-
-```
-User uploads crop photo
-        ↓
-React frontend sends image to Express backend
-        ↓
-Express resizes + compresses image (sharp, max 1024px / 85% JPEG)
-        ↓
-Backend sends image + structured prompt to Gemini 1.5 Flash Vision via OpenRouter
-        ↓
-Gemini returns structured JSON (disease, confidence, severity, treatment)
-        ↓
-Backend validates JSON (Zod), saves scan to Neon DB, refreshes field health score
-        ↓
-Frontend displays animated result card; Dashboard reflects updated health score
-```
-
----
-
-## 🌱 Why FarmLens?
-
-- **No hardware needed** — works on any smartphone camera
-- **Instant results** — diagnosis in under 3 seconds
-- **Actionable** — not just "what it is" but "what to do"
-- **Full-stack TypeScript** — strict mode end-to-end, no silent `any`
-- **Production-grade** — rate limiting, token rotation, scan caching, input validation
-
----
-
-## 👨‍💻 Built By
-
-**Rohan** — Full-stack developer building at the intersection of AI and real-world problems.
-
----
-
-## 📄 License
-
-MIT License — free to use, modify, and distribute.
+MIT
