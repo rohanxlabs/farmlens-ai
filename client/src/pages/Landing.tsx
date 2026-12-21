@@ -56,7 +56,7 @@ export default function Landing() {
               transition-all duration-200 hover:bg-moss-deep hover:-translate-y-px
             "
           >
-            Try it free →
+            Get started →
           </button>
         </div>
       </nav>
@@ -161,7 +161,7 @@ export default function Landing() {
             How it works
           </p>
           <h2 className="font-display font-semibold text-[34px] text-ink">
-            Three steps to healthy crops
+            Three steps to review crop health
           </h2>
         </div>
 
