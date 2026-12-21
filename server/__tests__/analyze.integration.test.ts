@@ -126,8 +126,9 @@ describe('POST /api/analyze — successful scan', () => {
     expect(res.body.confidence).toBe(88)
     expect(res.body.severity).toBe('Medium')
     expect(res.body.treatment).toMatchObject({
-      pesticide: 'Mancozeb',
-      dosage: '2g/L',
+      pesticide: 'Chemical recommendations are not provided by FarmLens.',
+      dosage: 'N/A',
+      schedule: 'N/A',
     })
   })
 
@@ -162,6 +163,27 @@ describe('POST /api/analyze — successful scan', () => {
       expect.objectContaining({ disease: 'Early Blight' }),
       'field-xyz'
     )
+  })
+
+  it('does not save a non-crop image as a field-health scan', async () => {
+    mockAnalyzeImage.mockResolvedValue({
+      ...fakeResult,
+      disease: 'Not a crop image',
+      confidence: 0,
+      severity: 'None',
+    })
+    const { saveScan } = require('../db')
+    saveScan.mockClear()
+
+    const res = await request(app)
+      .post('/api/analyze')
+      .set('Authorization', authHeader)
+      .field('fieldId', 'field-xyz')
+      .attach('image', fakeImageBuffer, { filename: 'object.jpg', contentType: 'image/jpeg' })
+
+    expect(res.status).toBe(200)
+    expect(res.body.disease).toBe('Not a crop image')
+    expect(saveScan).not.toHaveBeenCalled()
   })
 })
 

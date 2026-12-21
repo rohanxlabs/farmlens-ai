@@ -5,17 +5,19 @@ import sharp from 'sharp';
 import { analyzeImage } from '../services/groq';
 import { saveScan } from '../db';
 import { refreshHealthScore } from '../services/fieldRepository';
+import { applySafetyFilter } from '../services/aiSafetyFilter';
 import type { AuthedRequest } from '../middleware/auth';
 import { requireAuth } from '../middleware/auth';
 import logger from '../services/logger';
 import { getRateLimitStore } from '../services/rateLimitStore';
 
 const rateLimitStore = getRateLimitStore();
+const scanRequestLimit = process.env.NODE_ENV === 'test' ? 100 : 10;
 
 // 10 scan requests per IP per 15 minutes (unauthenticated layer)
 const analyzeRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: scanRequestLimit,
   standardHeaders: true,
   legacyHeaders: false,
   store: rateLimitStore,
@@ -26,7 +28,7 @@ const analyzeRateLimit = rateLimit({
 // Uses user ID from the verified JWT so NAT/shared-IP scenarios don't block others.
 const analyzeUserRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: scanRequestLimit,
   standardHeaders: true,
   legacyHeaders: false,
   store: rateLimitStore,
@@ -74,24 +76,27 @@ router.post('/', analyzeRateLimit, requireAuth, analyzeUserRateLimit, upload.sin
     }
 
     // Call OpenRouter service to analyze the image (always jpeg after processing)
-    const result = await analyzeImage(processedBuffer, 'image/jpeg', req.user!.id);
+    const analysis = await analyzeImage(processedBuffer, 'image/jpeg', req.user!.id);
+    const result = applySafetyFilter(analysis, req.user!.id);
 
     // Try to save scan to DB (don't block response)
     // fieldId is optional — sent as a FormData text field alongside the image
     const fieldId = typeof req.body.fieldId === 'string' && req.body.fieldId.trim()
       ? req.body.fieldId.trim()
       : undefined
-    try {
-      await saveScan(req.user!.id, result, fieldId);
-      logger.info({ userId: req.user!.id, fieldId }, 'Scan saved to database');
-      // Auto-refresh field health score from real scan data after every scan
-      if (fieldId) {
-        refreshHealthScore(req.user!.id, fieldId).catch(err =>
-          logger.error({ err, fieldId }, 'Failed to refresh health score after scan')
-        );
+    if (result.disease.trim().toLowerCase() !== 'not a crop image') {
+      try {
+        await saveScan(req.user!.id, result, fieldId);
+        logger.info({ userId: req.user!.id, fieldId }, 'Scan saved to database');
+        // Auto-refresh field health score from real crop scan data after every scan
+        if (fieldId) {
+          refreshHealthScore(req.user!.id, fieldId).catch(err =>
+            logger.error({ err, fieldId }, 'Failed to refresh field health score after scan')
+          );
+        }
+      } catch (err) {
+        logger.error({ err }, 'Failed to save scan');
       }
-    } catch (err) {
-      logger.error({ err }, 'Failed to save scan');
     }
 
     res.json(result);

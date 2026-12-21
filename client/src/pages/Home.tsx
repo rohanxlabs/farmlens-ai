@@ -56,14 +56,14 @@ export default function Home() {
                 color: '#4ADE80'
               }}
             >
-              🌿 AI-Powered Plant Pathology
+              🌿 AI Crop Health Decision Support
             </span>
           </div>
           <h1 className="text-5xl font-bold mb-4" style={{ color: '#F0FDF4', letterSpacing: '-1px' }}>
             FarmLens AI
           </h1>
           <p className="text-base max-w-[480px] mx-auto" style={{ color: '#6B7280' }}>
-            Upload a crop photo and get instant AI-powered disease diagnosis and treatment plan
+            Upload a crop photo to review an AI-assisted candidate diagnosis and sourced non-chemical guidance
           </p>
         </div>
 

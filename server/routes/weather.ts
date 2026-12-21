@@ -2,30 +2,34 @@ import { Router } from 'express'
 import { fetchWeather, fetchForecast, searchCity } from '../services/weather'
 import { generateAdvisory } from '../services/farmAdvisory'
 import logger from '../services/logger'
+import { validateCoordinates } from '../services/coordinates'
 
 const router = Router()
 
 router.get('/', async (req, res) => {
   try {
-    const lat = parseFloat(req.query.lat as string)
-    const lon = parseFloat(req.query.lon as string)
+    const latRaw = req.query.lat
+    const lonRaw = req.query.lon
+    const lat = typeof latRaw === 'string' && latRaw.trim() ? Number(latRaw) : undefined
+    const lon = typeof lonRaw === 'string' && lonRaw.trim() ? Number(lonRaw) : undefined
+    const coordinates = validateCoordinates(lat, lon)
 
-    if (isNaN(lat) || isNaN(lon)) {
+    if (coordinates.status === 'absent') {
       return res.status(400).json({ error: 'lat and lon query params are required' })
     }
-    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-      return res.status(400).json({ error: 'lat must be -90..90 and lon must be -180..180' })
+    if (coordinates.status === 'invalid') {
+      return res.status(400).json({ error: coordinates.message })
     }
 
     // fetchWeather is called first — if it throws we return 500 as before.
     // fetchForecast is called independently so a forecast failure never breaks
     // the existing weather + advisory response that WeatherCard.tsx depends on.
-    const weather = await fetchWeather(lat, lon)
+    const weather = await fetchWeather(coordinates.lat, coordinates.lon)
     const advisory = generateAdvisory(weather)
 
     let forecast: unknown[] = []
     try {
-      forecast = await fetchForecast(lat, lon)
+      forecast = await fetchForecast(coordinates.lat, coordinates.lon)
     } catch {
       // Forecast fetch failed — return empty array, don't break the main response
     }

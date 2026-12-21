@@ -21,12 +21,14 @@ import { requireAuth } from './middleware/auth.js';
 import { pool } from './db/pool.js';
 import logger from './services/logger.js';
 import { getRateLimitStore } from './services/rateLimitStore.js';
+import { getReadinessState } from './services/readiness.js';
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+let schemaReady = false;
 
 // ── Security headers ──────────────────────────────────────────────────────────
 app.use(
@@ -126,13 +128,16 @@ const insightsGenerateRateLimit = rateLimit({
 // ── Health check ──────────────────────────────────────────────────────────────
 app.get('/api/health', async (_req, res) => {
   if (!process.env.DATABASE_URL) {
-    return res.json({ status: 'ok', db: 'unconfigured' });
+    const readiness = getReadinessState(false, false, false);
+    return res.status(readiness.httpStatus).json(readiness.body);
   }
   try {
     await pool.query('SELECT 1');
-    res.json({ status: 'ok', db: 'connected' });
+    const readiness = getReadinessState(true, true, schemaReady);
+    return res.status(readiness.httpStatus).json(readiness.body);
   } catch {
-    res.status(503).json({ status: 'error', db: 'unreachable' });
+    const readiness = getReadinessState(true, false, schemaReady);
+    return res.status(readiness.httpStatus).json(readiness.body);
   }
 });
 
@@ -196,7 +201,10 @@ const server = app.listen(PORT, async () => {
 
   try {
     await initDB();
+    schemaReady = true;
+    logger.info('Database schema is ready');
   } catch (err) {
+    schemaReady = false;
     logger.error({ err }, 'Database init failed — check DATABASE_URL in .env');
   }
 });

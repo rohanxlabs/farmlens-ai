@@ -385,7 +385,7 @@ function InsightGroup({
                     </div>
                   )}
 
-                  {/* Confidence bar */}
+                  {/* Heuristic rule signal strength (not a calibrated probability) */}
                   <div className="flex items-center gap-2 mb-3">
                     <div className="flex-1 h-[5px] rounded-full bg-line overflow-hidden">
                       <div
@@ -394,7 +394,7 @@ function InsightGroup({
                       />
                     </div>
                     <span className="font-mono text-[10px] text-ink-soft flex-shrink-0">
-                      {insight.confidence}% confidence
+                      {insight.confidence}% rule signal strength
                     </span>
                   </div>
 

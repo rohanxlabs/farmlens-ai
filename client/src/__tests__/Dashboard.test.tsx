@@ -133,7 +133,7 @@ describe('Dashboard — data loaded', () => {
     // avgHealthScore([{health_score: 85}]) = 85, rendered as large number
     expect(screen.getByText('85')).toBeInTheDocument()
     // Also rendered as a percentage in the field health card
-    expect(screen.getByText('85%')).toBeInTheDocument()
+    expect(screen.getAllByText('85%')).toHaveLength(2)
   })
 
   it('shows the disease risk pill (HIGH — 1 unhealthy out of 2 scans = 0.5 ratio)', async () => {
@@ -160,7 +160,7 @@ describe('Dashboard — empty state (no fields)', () => {
     mockDashboardFetches([], [], [])
     renderDashboard()
     await waitFor(() =>
-      expect(screen.getByText('Welcome to FarmLens AI')).toBeInTheDocument()
+      expect(screen.getByText('Welcome to FarmLens')).toBeInTheDocument()
     )
   })
 })

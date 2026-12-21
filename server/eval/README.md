@@ -2,8 +2,10 @@
 
 This directory holds the evaluation infrastructure for the vision pipeline.
 Running `npm run eval:vision` in `server/` exercises `analyzeImage` against
-labeled real-world photos and reports accuracy, consistency, and per-model
-latency — without touching any route or test file.
+labeled photos. Evaluation calls bypass both scan-cache reads and writes, so
+each run reaches a vision provider independently. Results capture the chosen
+model and prompt version directly from that call rather than querying the
+shared `ai_calls` table.
 
 ---
 
@@ -30,7 +32,9 @@ labeled image that the harness will evaluate:
   {
     "filename": "tomato_early_blight_01.jpg",
     "expectedDisease": "Early Blight",
-    "expectedSeverity": "Medium"
+    "expectedSeverity": "Medium",
+    "diseaseAliases": ["Approved equivalent label"],
+    "labelSource": "Human review; reviewer/date or source URL"
   },
   {
     "filename": "healthy_tomato_01.jpg",
@@ -61,6 +65,8 @@ Add your labeled photos matching these filenames to run the harness.
 | `filename`         | string | Basename of the image file inside `server/eval/images/`.                   |
 | `expectedDisease`  | string | The human-verified disease label. Comparison is case-insensitive + trimmed. |
 | `expectedSeverity` | string | One of `Low`, `Medium`, `High`, `None`. Case-insensitive comparison.        |
+| `diseaseAliases`   | string[] | Optional approved equivalent disease labels.                              |
+| `labelSource`      | string | Optional provenance for the human-verified label.                           |
 
 **Important:** every filename listed in the manifest must exist in `images/`.
 If a file is missing the harness records a *"missing file"* error for that
@@ -98,9 +104,13 @@ npm run eval:vision -- --runs=5
 Each run writes a full JSON result file to `server/eval/results/<timestamp>.json`
 alongside the console summary.  These files are gitignored so they stay local.
 
-The console summary includes:
+The console summary reports disease, severity, and combined majority-match rates,
+complete-run consistency, per-model average latency, and missing, failed, partial,
+or mismatched entries.
 
-- **Overall accuracy** — % of entries where majority-vote matched the expected label
-- **Overall consistency** — % of entries where all N runs agreed with each other
-- **Per-model breakdown** — which model served each successful call and its average latency
-- **Failures list** — entries with missing files, all-invalid runs, or label mismatches
+Each JSON report records the manifest SHA-256, image SHA-256 values, cache-bypass
+setting, configured primary model, prompt version, and a unique run ID per attempt.
+The per-call model and latency come directly from the vision request path, not from
+the latest row in `ai_calls`. Missing images and failed calls remain explicit.
+Record label provenance when adding or reviewing labels. This eight-image set is
+a smoke dataset; its results do not establish broad crop-disease accuracy.

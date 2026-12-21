@@ -12,6 +12,8 @@ export interface AnalysisResult {
     schedule: string;
   };
   description: string;
+  managementAdvice?: string[];
+  sources?: string[];
 }
 
 interface ResultCardProps {
@@ -33,7 +35,10 @@ export default function ResultCard({ result }: ResultCardProps) {
     return () => clearTimeout(timer);
   }, [result.confidence]);
 
-  const isHealthy = result.disease === 'Healthy';
+  const normalizedDisease = result.disease.trim().toLowerCase();
+  const isHealthy = normalizedDisease === 'healthy';
+  const isNotCrop = normalizedDisease === 'not a crop image';
+  const isUncertain = normalizedDisease === 'uncertain';
 
   return (
     <div
@@ -68,9 +73,9 @@ export default function ResultCard({ result }: ResultCardProps) {
                 : { background: '#F3E7C4', color: '#B78635' }
             }
           >
-            {isHealthy ? '✓ Healthy' : result.severity === 'High' ? '✕ Severe Infection' : '⚠ Disease Detected'}
+            {isNotCrop ? 'Image not recognized as a crop' : isHealthy ? '✓ Healthy' : isUncertain ? '⚠ Unable to assess' : '⚠ Candidate diagnosis'}
           </span>
-          {!isHealthy && (
+          {!isHealthy && !isNotCrop && !isUncertain && (
             <Pill variant={severityToPillVariant(result.severity)}>
               {result.severity}
             </Pill>
@@ -79,18 +84,21 @@ export default function ResultCard({ result }: ResultCardProps) {
 
         {/* Disease name + description */}
         <div className="mb-4">
-          <h2 className="font-display text-[22px] font-semibold text-ink mb-1">
-            {result.disease}
-          </h2>
+          <h2 className="font-display text-[22px] font-semibold text-ink mb-1">{result.disease}</h2>
           <p className="font-sans text-[13px] text-ink-soft leading-relaxed">
             {result.description}
           </p>
+          {!isHealthy && !isNotCrop && (
+            <p className="font-sans text-[11px] text-ink-soft mt-2">
+              This is an AI-assisted candidate based on the image, not a confirmed diagnosis. Ask a local agricultural extension specialist to verify it.
+            </p>
+          )}
         </div>
 
         {/* Confidence bar */}
-        <div>
+        {!isNotCrop && <div>
           <div className="flex justify-between items-center mb-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-widest text-ink-soft">Confidence</span>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-ink-soft">Model confidence estimate</span>
             <span className="font-mono text-[13px] font-semibold" style={{ color: '#173B2A' }}>{result.confidence}%</span>
           </div>
           <div
@@ -115,28 +123,30 @@ export default function ResultCard({ result }: ResultCardProps) {
               Affected area: {result.affectedArea}
             </p>
           )}
-        </div>
+        </div>}
       </div>
 
-      {/* Treatment plan — separate card */}
-      {!isHealthy && (
-        <div className="card p-4 space-y-2.5">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-ink-soft mb-1">Treatment plan</p>
-          {[
-            { label: 'Pesticide', value: result.treatment.pesticide },
-            { label: 'Dosage',    value: result.treatment.dosage },
-            { label: 'Schedule',  value: result.treatment.schedule },
-          ]
-            .filter(item => item.value)
-            .map((item, i, arr) => (
-              <div
-                key={item.label}
-                className={`flex justify-between font-sans text-sm ${i < arr.length - 1 ? 'pb-2.5 border-b border-[rgba(23,59,42,0.07)]' : ''}`}
-              >
-                <span className="text-ink-soft">{item.label}</span>
-                <span className="text-ink font-medium text-right max-w-[60%]">{item.value}</span>
-              </div>
-            ))}
+      {!isHealthy && !isNotCrop && (
+        <div className="card p-4 space-y-3">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-ink-soft">Non-chemical management information</p>
+          {result.managementAdvice?.length ? (
+            <ul className="list-disc pl-5 space-y-1.5 text-sm text-ink">
+              {result.managementAdvice.map((advice, index) => <li key={`${index}-${advice}`}>{advice}</li>)}
+            </ul>
+          ) : (
+            <p className="text-sm text-ink-soft">No source-supported non-chemical guidance was found. Ask a local agricultural extension specialist to confirm the symptoms and next steps.</p>
+          )}
+          {result.sources?.length ? (
+            <div className="border-t border-[rgba(23,59,42,0.07)] pt-2">
+              <p className="font-mono text-[10px] uppercase tracking-widest text-ink-soft mb-1">Reference sources</p>
+              <ul className="space-y-1 text-xs text-ink-soft">
+                {result.sources.map(source => <li key={source}>{source}</li>)}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-xs text-ink-soft">No reference source matched this candidate.</p>
+          )}
+          <p className="text-[11px] text-ink-soft">Chemical product and dosage advice is not provided. Check local guidance before acting.</p>
         </div>
       )}
     </div>

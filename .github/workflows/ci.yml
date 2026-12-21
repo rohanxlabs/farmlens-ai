@@ -43,6 +43,9 @@ jobs:
           DATABASE_URL: postgresql://test:test@localhost/test
           OPENROUTER_API_KEY: test-api-key
 
+      - name: Build
+        run: npm run build
+
   # ── Client: lint · typecheck · test ───────────────────────────────────────
   client:
     name: Client (lint / typecheck / test)

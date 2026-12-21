@@ -1,6 +1,6 @@
 # FarmLens AI
 
-FarmLens AI is a full-stack crop-disease diagnostic tool for smallholder farmers. A user photographs a crop leaf, the server runs a structured-output vision pipeline against a fallback chain of free vision models, applies a domain-specific safety filter, augments the diagnosis with retrieved treatment literature via pgvector, and returns a confidence-calibrated result. An agentic chat interface gives the same user access to their field health data, weather forecasts, and the same knowledge base through four tool calls. A deterministic rule engine plus an LLM narration layer generates an "AI Insights" feed that is both cheap/traceable and natural-language readable.
+FarmLens AI is an AI-assisted crop-health decision-support application. A user uploads a crop photo to review visible symptoms and a candidate diagnosis with an uncalibrated model confidence estimate. The server retrieves reference material through pgvector and surfaces non-chemical management information with source filenames when suitable evidence is available. FarmLens does not provide pesticide product, dosage, or spray-schedule advice. An agentic chat interface gives the user access to their field health data, weather forecasts, and the knowledge base through four tools. A deterministic rule engine plus an LLM narration layer generates an "AI Insights" feed.
 
 ---
 
@@ -17,15 +17,15 @@ Express API  (JWT auth · Helmet CSP · rate-limiting · pino structured log)
       │         ├─ sharp  resize + JPEG normalise
       │         ├─ SHA-256 scan_cache lookup (Postgres)    ← skip if hit
       │         ├─ callOpenRouter()  model fallback chain
-      │         │       paid model → gemma-4-26b → gemma-4-31b → nemotron-nano
+      │         │       paid model → gemma-4-31b → gemma-4-26b
       │         ├─ Zod schema validate → one self-repair attempt on failure
-      │         ├─ aiSafetyFilter()  banned-ingredient + implausible-dose check
-      │         ├─ augmentWithKnowledge()  pgvector cosine search → sources[]
+      │         ├─ aiSafetyFilter()  clears chemical advice from disease results
+      │         ├─ augmentWithKnowledge()  non-chemical guidance + contributing sources[]
       │         └─ saveScan() + refreshHealthScore()
       │
       ├─► Agentic chat  (POST /api/chat)
       │         │
-      │         └─ Groq llama-3.3-70b-versatile  tool-calling loop (max 3 iter.)
+      │         └─ Groq openai/gpt-oss-120b  tool-calling loop (max 3 iter.)
       │               ├─ get_field_health      → fields + scan summary
       │               ├─ get_recent_scans      → scan history
       │               ├─ get_weather_forecast  → Open-Meteo current + 7-day
@@ -57,7 +57,7 @@ Each decision below states what was chosen, what was explicitly rejected, and th
 
 ### (a) Multi-model fallback chain over single-provider lock-in
 
-**Chosen**: [`openrouter.ts`](server/services/openrouter.ts) maintains an ordered model list built at runtime from env vars. If `OPENROUTER_PAID_MODEL` is set (e.g. `google/gemini-2.0-flash-001`), it runs first. On HTTP 429 or 404 from that model it falls through to three free-tier fallbacks (`gemma-4-26b`, `gemma-4-31b`, `nemotron-nano`). Each model failure is logged to `ai_calls` with latency and error code.
+**Chosen**: [`openrouter.ts`](server/services/openrouter.ts) maintains an ordered model list built at runtime from env vars. If `OPENROUTER_PAID_MODEL` is set, it runs first. On provider rate limiting or availability errors (429, 404, 502, 503, 504) it falls through to the configured free-tier Gemma 4 models. Malformed requests and authentication failures surface immediately. Each model failure is logged to `ai_calls` with latency and error code.
 
 **Rejected**: hard-coding a single provider (e.g. `google/gemini-2.0-flash-001` only). Free-tier models are rate-limited at low traffic; a single-model approach would make the scan feature unavailable whenever the model's quota resets.
 
@@ -73,11 +73,11 @@ Each decision below states what was chosen, what was explicitly rejected, and th
 
 ### (c) Domain-specific safety filter over relying on model refusals
 
-**Chosen**: [`aiSafetyFilter.ts`](server/services/aiSafetyFilter.ts) runs before any AI-generated treatment reaches the client. It checks the recommended pesticide against a 29-entry list of globally banned or severely restricted active ingredients (Rotterdam Convention / Stockholm Convention / EU Regulation 1107/2009 / WHO Class Ia/Ib), and applies a regex to reject implausibly high concentration strings (≥ 100 g or ml per litre). A blocked result returns the diagnosis intact but replaces the treatment with "Consult your local agricultural extension officer."
+**Chosen**: [`aiSafetyFilter.ts`](server/services/aiSafetyFilter.ts) removes chemical product names, dosages, and schedules from every suspected-disease or uncertain result, including cached results. Vision output is shown as a candidate, and only extracted non-chemical guidance from retrieved bullet points is shown with the source files that contributed it. When no suitable retrieval evidence exists, the UI gives a clear fallback and recommends local extension review. This is a product boundary; it is not pesticide safety validation.
 
 **Rejected**: relying on the model's built-in refusals. Free-tier and fine-tuned open-weight models have inconsistent refusal behaviour for domain-specific chemical names. A `carbofuran`-based recommendation would not reliably trigger a refusal but is acutely hazardous.
 
-**Rejected**: blocking the entire response on a bad treatment. The disease label and confidence score remain useful even when the treatment recommendation cannot be trusted.
+**Rejected**: presenting model-generated chemical recommendations as advice. The diagnosis candidate and visible symptom description can still be reviewed without providing chemical application instructions.
 
 ### (d) pgvector on existing Postgres over a separate vector DB
 
@@ -96,6 +96,8 @@ Each decision below states what was chosen, what was explicitly rejected, and th
 ---
 
 ## Eval Results
+
+**Withdrawn historical run — not model-quality evidence.** The data below is retained only as an audit trail. Repeated runs reused the scan cache, and model attribution could select the embedding model; do not interpret its accuracy or consistency numbers as a benchmark. The revised harness bypasses cache and records attribution directly, but a new provider-backed run has not yet been collected.
 
 Eval run: **2026-08-09**, 8 labeled images, 3 runs per image.
 Run with: `npm run eval:vision -- --runs=3` in `server/` (see [`server/eval/README.md`](server/eval/README.md)).
@@ -150,8 +152,8 @@ Latency is dominated by free-tier model queuing, not compute. The primary model 
 | Frontend | React 18 + Vite + TypeScript (strict) | PWA, installable |
 | Styling | Tailwind CSS | |
 | Backend | Node.js + Express + TypeScript (strict) | |
-| AI vision | OpenRouter fallback chain | paid → gemma-4-26b → gemma-4-31b → nemotron-nano |
-| AI chat | Groq `llama-3.3-70b-versatile` | tool-calling loop, max 3 iterations |
+| AI vision | OpenRouter fallback chain | configured paid model → Gemma 4 31B → Gemma 4 26B A4B |
+| AI chat | Groq `openai/gpt-oss-120b` (default) | tool-calling loop, max 3 iterations |
 | AI narration | OpenRouter (configurable) | insight narrator, falls back to static template |
 | Embeddings | OpenRouter `text-embedding-3-small` | 1536-dim, used for RAG retrieval |
 | Vector search | pgvector on Neon Postgres | IVFFlat cosine index, 54 chunks at ingestion |

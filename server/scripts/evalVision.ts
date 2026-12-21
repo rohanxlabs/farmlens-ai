@@ -4,15 +4,17 @@
  * Usage (from server/):
  *   npm run eval:vision [-- --runs=N]
  *
- * Reads server/eval/manifest.json, runs analyzeImage N times per entry,
- * queries ai_calls for the serving model/latency after each call, then
- * prints a summary report and writes full results to server/eval/results/.
+ * Reads server/eval/manifest.json, runs uncached analyzeImage calls N times
+ * per entry, then prints a summary and writes reproducibility metadata and
+ * results to server/eval/results/.
  */
 
 import 'dotenv/config'
 import * as fs from 'fs'
 import * as path from 'path'
+import * as crypto from 'crypto'
 import { analyzeImage } from '../services/openrouter'
+import { DISEASE_ANALYSIS_PROMPT_VERSION } from '../prompts/diseaseAnalysis'
 import { pool } from '../db/pool'
 import { findUserByEmail, createUser } from '../services/userRepository'
 import { hashPassword } from '../services/password'
@@ -32,6 +34,8 @@ interface ManifestEntry {
   filename: string
   expectedDisease: string
   expectedSeverity: string
+  diseaseAliases?: string[]
+  labelSource?: string
 }
 
 interface RunResult {
@@ -43,24 +47,39 @@ interface RunResult {
   model?: string
   latencyMs?: number
   error?: string
+  runId: string
+  imageSha256: string
+  promptVersion?: string
+  diseaseMatch?: boolean
+  severityMatch?: boolean
+  combinedMatch?: boolean
 }
 
 interface EntryResult {
   filename: string
   expectedDisease: string
   expectedSeverity: string
-  status: 'ok' | 'missing_file' | 'all_failed'
+  status: 'ok' | 'partial_failed' | 'missing_file' | 'all_failed'
   runs: RunResult[]
   majorityDisease?: string
   majoritySeverity?: string
+  allRunsAgree?: boolean
+  imageSha256?: string
+  labelSource?: string | null
   diseaseMatch?: boolean
   severityMatch?: boolean
-  allRunsAgree?: boolean
+  combinedMatch?: boolean
 }
 
 interface FullResults {
   timestamp: string
   runsPerImage: number
+  dataset: { manifestSha256: string; imageHashes: Record<string, string> }
+  config: {
+    cacheBypass: true
+    configuredPrimaryModel: string | null
+    promptVersion: string
+  }
   entries: EntryResult[]
 }
 
@@ -89,28 +108,6 @@ async function getOrCreateEvalUser(): Promise<string> {
   return created.id
 }
 
-// ── Fetch the latest ai_calls row for a user (written by analyzeImage) ───────
-
-async function getLatestAiCall(
-  userId: string,
-  afterMs: number
-): Promise<{ model: string; latency_ms: number } | null> {
-  // We query for the most recent successful row created after `afterMs`.
-  // There may be intermediate failed rows (repair attempts) — we want the
-  // final successful one that corresponds to the analyzeImage return value.
-  // If analyzeImage threw, there is no success row; fall back to any row.
-  const { rows } = await pool.query<{ model: string; latency_ms: number }>(
-    `SELECT model, latency_ms
-     FROM ai_calls
-     WHERE user_id = $1
-       AND created_at >= to_timestamp($2 / 1000.0)
-     ORDER BY id DESC
-     LIMIT 1`,
-    [userId, afterMs]
-  )
-  return rows[0] ?? null
-}
-
 // ── Majority vote across N run strings ───────────────────────────────────────
 
 function majorityVote(values: string[]): string | undefined {
@@ -137,6 +134,15 @@ function allAgree(values: string[]): boolean {
   return values.every(v => v.toLowerCase().trim() === first)
 }
 
+function normalize(value: string): string {
+  return value.toLowerCase().trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ')
+}
+
+function diseaseMatches(actual: string, expected: string, aliases: string[] = []): boolean {
+  const accepted = [expected, ...aliases].map(normalize)
+  return accepted.includes(normalize(actual))
+}
+
 // ── Core: run one manifest entry ──────────────────────────────────────────────
 
 async function runEntry(
@@ -157,6 +163,7 @@ async function runEntry(
   }
 
   const imageBuffer = fs.readFileSync(imagePath)
+  const imageSha256 = crypto.createHash('sha256').update(imageBuffer).digest('hex')
   const ext = path.extname(entry.filename).toLowerCase()
   const mimeMap: Record<string, string> = {
     '.jpg': 'image/jpeg',
@@ -170,26 +177,40 @@ async function runEntry(
   const runResults: RunResult[] = []
 
   for (let i = 0; i < runs; i++) {
-    const callStart = Date.now()
+    const runId = crypto.randomUUID()
+    let modelCall: { model: string; latencyMs: number; promptVersion: string } | undefined
     try {
-      const result = await analyzeImage(imageBuffer, mimeType, evalUserId)
-      // Give aiCallLogger a moment to flush the fire-and-forget INSERT
-      await new Promise(r => setTimeout(r, 200))
-      const aiCall = await getLatestAiCall(evalUserId, callStart)
+      const result = await analyzeImage(imageBuffer, mimeType, evalUserId, {
+        bypassCache: true,
+        onModelCall: call => { modelCall = call },
+      })
+      const diseaseMatch = diseaseMatches(result.disease, entry.expectedDisease, entry.diseaseAliases)
+      const severityMatch = normalize(result.severity) === normalize(entry.expectedSeverity)
       runResults.push({
         runIndex: i + 1,
         success: true,
         disease: result.disease,
         severity: result.severity,
         confidence: result.confidence,
-        model: aiCall?.model,
-        latencyMs: aiCall?.latency_ms,
+        model: modelCall?.model,
+        latencyMs: modelCall?.latencyMs,
+        promptVersion: modelCall?.promptVersion,
+        runId,
+        imageSha256,
+        diseaseMatch,
+        severityMatch,
+        combinedMatch: diseaseMatch && severityMatch,
       })
     } catch (err: unknown) {
       runResults.push({
         runIndex: i + 1,
         success: false,
         error: (err as Error).message,
+        model: modelCall?.model,
+        latencyMs: modelCall?.latencyMs,
+        promptVersion: modelCall?.promptVersion,
+        runId,
+        imageSha256,
       })
     }
   }
@@ -202,6 +223,8 @@ async function runEntry(
       expectedSeverity: entry.expectedSeverity,
       status: 'all_failed',
       runs: runResults,
+      imageSha256,
+      labelSource: entry.labelSource ?? null,
     }
   }
 
@@ -210,26 +233,26 @@ async function runEntry(
   const majorityDisease = majorityVote(diseases)
   const majoritySeverity = majorityVote(severities)
 
-  const diseaseMatch =
-    majorityDisease?.toLowerCase().trim() ===
-    entry.expectedDisease.toLowerCase().trim()
-  const severityMatch =
-    majoritySeverity?.toLowerCase().trim() ===
-    entry.expectedSeverity.toLowerCase().trim()
+  const diseaseMatch = diseaseMatches(majorityDisease ?? '', entry.expectedDisease, entry.diseaseAliases)
+  const severityMatch = normalize(majoritySeverity ?? '') === normalize(entry.expectedSeverity)
+  const combinedMatch = diseaseMatch && severityMatch
 
-  const allRunsAgree = allAgree(diseases) && allAgree(severities)
+  const allRunsAgree = successfulRuns.length === runs && allAgree(diseases) && allAgree(severities)
 
   return {
     filename: entry.filename,
     expectedDisease: entry.expectedDisease,
     expectedSeverity: entry.expectedSeverity,
-    status: 'ok',
+    status: successfulRuns.length === runs ? 'ok' : 'partial_failed',
     runs: runResults,
     majorityDisease,
     majoritySeverity,
     diseaseMatch,
     severityMatch,
+    combinedMatch,
     allRunsAgree,
+    imageSha256,
+    labelSource: entry.labelSource ?? null,
   }
 }
 
@@ -237,7 +260,7 @@ async function runEntry(
 
 function printSummary(results: FullResults): void {
   const entries = results.entries
-  const okEntries = entries.filter(e => e.status === 'ok')
+  const scoredEntries = entries.filter(e => e.status === 'ok' || e.status === 'partial_failed')
 
   console.log('\n' + '═'.repeat(60))
   console.log('  FarmLens Vision Eval — Summary')
@@ -246,20 +269,21 @@ function printSummary(results: FullResults): void {
   console.log('═'.repeat(60))
 
   // ── Accuracy ──────────────────────────────────────────────────────────────
-  const accurateEntries = okEntries.filter(e => e.diseaseMatch && e.severityMatch)
-  const accuracyPct =
-    okEntries.length > 0
-      ? ((accurateEntries.length / okEntries.length) * 100).toFixed(1)
-      : 'N/A'
-  console.log(`\nOverall accuracy   : ${accuracyPct}%  (${accurateEntries.length}/${okEntries.length} entries matched expected label)`)
+  const percent = (count: number) => scoredEntries.length > 0
+    ? `${((count / scoredEntries.length) * 100).toFixed(1)}% (${count}/${scoredEntries.length})`
+    : 'N/A (0 scored entries)'
+  console.log(`\nDisease match      : ${percent(scoredEntries.filter(e => e.diseaseMatch).length)}`)
+  console.log(`Severity match     : ${percent(scoredEntries.filter(e => e.severityMatch).length)}`)
+  console.log(`Combined match     : ${percent(scoredEntries.filter(e => e.combinedMatch).length)}`)
 
   // ── Consistency ───────────────────────────────────────────────────────────
-  const consistentEntries = okEntries.filter(e => e.allRunsAgree)
+  const completeEntries = entries.filter(e => e.status === 'ok')
+  const consistentEntries = completeEntries.filter(e => e.allRunsAgree)
   const consistencyPct =
-    okEntries.length > 0
-      ? ((consistentEntries.length / okEntries.length) * 100).toFixed(1)
+    completeEntries.length > 0
+      ? ((consistentEntries.length / completeEntries.length) * 100).toFixed(1)
       : 'N/A'
-  console.log(`Overall consistency: ${consistencyPct}%  (${consistentEntries.length}/${okEntries.length} entries agreed across all ${results.runsPerImage} runs)`)
+  console.log(`Overall consistency: ${consistencyPct}%  (${consistentEntries.length}/${completeEntries.length} complete entries agreed across all ${results.runsPerImage} runs)`)
 
   // ── Per-model breakdown ───────────────────────────────────────────────────
   const modelStats = new Map<string, { count: number; totalLatency: number }>()
@@ -286,7 +310,7 @@ function printSummary(results: FullResults): void {
 
   // ── Failures ──────────────────────────────────────────────────────────────
   const failures = entries.filter(
-    e => e.status !== 'ok' || !e.diseaseMatch || !e.severityMatch
+    e => e.status !== 'ok' || !e.combinedMatch
   )
   if (failures.length > 0) {
     console.log('\nFailures / mismatches:')
@@ -300,7 +324,7 @@ function printSummary(results: FullResults): void {
           console.log(`    run ${r.runIndex}: ${r.error}`)
         }
       } else {
-        console.log(`  [LABEL MISMATCH] ${e.filename}`)
+        console.log(`  [${e.status === 'partial_failed' ? 'PARTIAL FAILURE' : 'LABEL MISMATCH'}] ${e.filename}`)
         console.log(
           `    expected disease="${e.expectedDisease}" severity="${e.expectedSeverity}"`
         )
@@ -376,13 +400,31 @@ async function main(): Promise<void> {
     } else if (result.status === 'all_failed') {
       console.log('ALL RUNS FAILED')
     } else {
-      const matchStr = result.diseaseMatch && result.severityMatch ? '✓ match' : '✗ mismatch'
+      const matchStr = result.combinedMatch ? '✓ match' : '✗ mismatch'
       const agreeStr = result.allRunsAgree ? 'consistent' : 'inconsistent'
       console.log(`${matchStr}, ${agreeStr}`)
     }
   }
 
-  const fullResults: FullResults = { timestamp, runsPerImage: runs, entries: entryResults }
+  const manifestBytes = fs.readFileSync(MANIFEST_PATH)
+  const primaryModel = process.env.OPENROUTER_PAID_MODEL || process.env.OPENROUTER_VISION_MODEL || null
+  const imageHashes = Object.fromEntries(
+    entryResults.filter(entry => entry.imageSha256).map(entry => [entry.filename, entry.imageSha256!])
+  )
+  const fullResults: FullResults = {
+    timestamp,
+    runsPerImage: runs,
+    dataset: {
+      manifestSha256: crypto.createHash('sha256').update(manifestBytes).digest('hex'),
+      imageHashes,
+    },
+    config: {
+      cacheBypass: true,
+      configuredPrimaryModel: primaryModel,
+      promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+    },
+    entries: entryResults,
+  }
   printSummary(fullResults)
   writeResults(fullResults)
 

@@ -84,8 +84,8 @@ export default function Landing() {
         </h1>
 
         <p className="text-ink-soft text-[17px] leading-[1.65] max-w-[520px] mx-auto mb-9">
-          Upload a photo of your crop and get instant AI-powered diagnosis,
-          confidence scoring, and a treatment plan — completely free.
+          Upload a crop photo to review an AI-assisted candidate diagnosis,
+          visible symptoms, and source-backed non-chemical management information when available.
         </p>
 
         {/* CTA buttons */}
@@ -168,8 +168,8 @@ export default function Landing() {
         <div className="max-w-[980px] mx-auto px-6 pb-20 grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
           {[
             { num: '01', title: 'Upload photo',   desc: 'Take a photo of your crop and upload it from any device — phone, tablet, or desktop.' },
-            { num: '02', title: 'AI analysis',    desc: 'Our vision model identifies the disease and reports a confidence score in seconds.' },
-            { num: '03', title: 'Get treatment',  desc: 'Receive a precise plan — pesticide, dosage, and spray schedule for that diagnosis.' },
+            { num: '02', title: 'Review candidate', desc: 'The vision model describes visible symptoms and gives an uncalibrated confidence estimate for a candidate diagnosis.' },
+            { num: '03', title: 'Explore guidance', desc: 'Review non-chemical management information with its reference sources when relevant evidence is available.' },
           ].map(step => (
             <div
               key={step.num}
@@ -204,9 +204,9 @@ export default function Landing() {
 
         <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
           {[
-            { icon: '🔬', title: 'Instant diagnosis', desc: 'Disease identification in under 3 seconds.' },
-            { icon: '📊', title: 'Confidence score',  desc: 'Know exactly how certain the AI is.' },
-            { icon: '💊', title: 'Treatment plans',   desc: 'Specific pesticide, dosage, and schedule.' },
+            { icon: '🔬', title: 'Candidate assessment', desc: 'Review visible symptoms and an AI-assisted candidate diagnosis.' },
+            { icon: '📊', title: 'Model estimate', desc: 'See an uncalibrated confidence estimate alongside the image assessment.' },
+            { icon: '🌱', title: 'Non-chemical guidance', desc: 'Review source-backed management information when suitable references are available.' },
             { icon: '📱', title: 'Mobile friendly',   desc: 'Works on any device, no app download.' },
             { icon: '🆓', title: 'Completely free',   desc: 'No signup, no card, no hidden limits.' },
             { icon: '🌿', title: '50+ diseases',      desc: 'Across all major crop types.' },

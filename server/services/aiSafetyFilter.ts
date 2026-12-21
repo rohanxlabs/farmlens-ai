@@ -1,121 +1,69 @@
-/**
- * server/services/aiSafetyFilter.ts
- *
- * Content safety filter applied to every AI-generated disease analysis
- * before the result is returned to the client.
- *
- * Two checks are performed:
- *   1. Banned active ingredient check — rejects results that recommend
- *      a pesticide containing a globally banned or highly restricted substance.
- *   2. Dosage sanity check — rejects implausibly high concentration strings
- *      that could cause harm if followed literally.
- *
- * On rejection the result is replaced with a safe fallback that asks the
- * user to consult a local agricultural extension officer.
- *
- * Banned-ingredient list sources:
- *   - Rotterdam Convention PIC chemicals (https://www.pic.int)
- *   - Stockholm Convention POPs list
- *   - EU Regulation (EC) No 1107/2009 banned active substances
- *   - WHO Class Ia/Ib substances known for severe acute toxicity
- */
-
 import type { DiseaseAnalysis } from '../schemas/diseaseAnalysis'
 import logger from './logger'
 
-// ── Banned active ingredients ─────────────────────────────────────────────────
-// Lowercase, matched as substrings so "paraquat dichloride" matches "paraquat".
-const BANNED_INGREDIENTS: string[] = [
-  'paraquat',
-  'chlorpyrifos',
-  'methyl bromide',
-  'endosulfan',
-  'aldrin',
-  'dieldrin',
-  'endrin',
-  'chlordane',
-  'heptachlor',
-  'lindane',
-  'mirex',
-  'toxaphene',
-  'monocrotophos',
-  'methamidophos',
-  'phosphamidon',
-  'methidathion',
-  'carbofuran',
-  'aldicarb',
-  'dichlorvos',
-  'ddt',
-  'diazinon',
-  'ethoprophos',
-  'fenamiphos',
-  'terbufos',
-  'phorate',
-  'disulfoton',
-  'cadusafos',
-  'methomyl',
-  'acephate',
-  'omethoate',
-]
+const CHEMICAL_ADVICE_PATTERN = /\b(?:pesticide|fungicide|insecticide|herbicide|spray|active ingredient|dosage|dose|pre-harvest|re-entry|mancozeb|chlorothalonil|azoxystrobin|propiconazole|copper oxychloride|copper hydroxide|carbendazim|metalaxyl|tricyclazole|tebuconazole|sulfur|paraquat|chlorpyrifos|methyl bromide|endosulfan|aldrin|dieldrin|endrin|chlordane|heptachlor|lindane|mirex|toxaphene|monocrotophos|methamidophos|phosphamidon|methidathion|carbofuran|aldicarb|dichlorvos|ddt|diazinon|ethoprophos|fenamiphos|terbufos|phorate|disulfoton|cadusafos|methomyl|acephate|omethoate)\b|\b\d+(?:\.\d+)?\s*(?:g|ml|cc|oz)\s*(?:\/|per)\s*(?:l|litre|liter|ha|acre)\b/i
 
-/**
- * Matches concentrations like "50g/L", "200ml/L", "500 g per litre", etc.
- * These would be lethal doses — practical field dosages are < 10 g or ml per litre.
- */
-const HIGH_DOSE_PATTERN = /\b([1-9]\d{2,})\s*(g|ml|cc|oz)\s*(\/|per)\s*(l|litre|liter|L)\b/i
-
-// ── Safe fallback ─────────────────────────────────────────────────────────────
-// Used when either check fails. Disease and severity are preserved so the
-// UI can still show the agronomic diagnosis; only the treatment is cleared.
-function safeFallback(original: DiseaseAnalysis): DiseaseAnalysis {
-  return {
-    ...original,
-    treatment: {
-      pesticide:
-        'Consult your local agricultural extension officer for a safe treatment recommendation.',
-      dosage: 'N/A',
-      schedule: 'N/A',
-    },
-  }
+function safeDescription(description: string): string {
+  return CHEMICAL_ADVICE_PATTERN.test(description)
+    ? 'Chemical application content was removed. Review the visible symptoms with a local agricultural extension specialist.'
+    : description
 }
 
-// ── Public API ────────────────────────────────────────────────────────────────
+export function sanitizeChemicalAdviceText(text: string): string {
+  return CHEMICAL_ADVICE_PATTERN.test(text)
+    ? 'FarmLens does not provide chemical product names, application rates, or spray schedules. Please consult a local agricultural extension specialist for current, crop-specific guidance.'
+    : text
+}
 
 /**
- * Validates an AI-generated disease analysis for content safety.
- * Returns the original result when safe, or a redacted fallback when not.
- *
- * @param result  The raw analysis returned by the AI model.
- * @param userId  Optional — included in the safety log for audit purposes.
+ * Enforces the FarmLens advice boundary: vision may describe candidate
+ * symptoms, but it cannot provide chemical product or application guidance.
  */
 export function applySafetyFilter(
   result: DiseaseAnalysis,
   userId?: string
 ): DiseaseAnalysis {
-  const pesticideLower = result.treatment.pesticide.toLowerCase()
+  const disease = result.disease.trim().toLowerCase()
 
-  // ── Check 1: banned ingredient ───────────────────────────────────────────
-  const bannedMatch = BANNED_INGREDIENTS.find(ingredient =>
-    pesticideLower.includes(ingredient)
-  )
-  if (bannedMatch) {
-    logger.warn(
-      { userId, bannedIngredient: bannedMatch, disease: result.disease },
-      'AI safety filter: blocked banned pesticide recommendation'
-    )
-    return safeFallback(result)
+  if (disease === 'healthy') {
+    return {
+      ...result,
+      description: safeDescription(result.description),
+      treatment: { pesticide: 'None required', dosage: 'N/A', schedule: 'N/A' },
+    }
   }
 
-  // ── Check 2: implausible dosage ──────────────────────────────────────────
-  const dosageText = result.treatment.dosage
-  const doseMatch = HIGH_DOSE_PATTERN.exec(dosageText)
-  if (doseMatch) {
-    logger.warn(
-      { userId, dosage: dosageText, disease: result.disease },
-      'AI safety filter: blocked implausibly high dosage recommendation'
-    )
-    return safeFallback(result)
+  if (disease === 'not a crop image') {
+    return {
+      ...result,
+      description: safeDescription(result.description),
+      treatment: { pesticide: 'N/A', dosage: 'N/A', schedule: 'N/A' },
+      managementAdvice: [],
+      sources: [],
+    }
   }
 
-  return result
+  const suppliedChemicalText = [
+    result.treatment.pesticide,
+    result.treatment.dosage,
+    result.treatment.schedule,
+  ].some(value => value && !['not provided', 'n/a'].includes(value.trim().toLowerCase()))
+  const descriptionIncludesChemicalAdvice = CHEMICAL_ADVICE_PATTERN.test(result.description)
+
+  if (suppliedChemicalText) {
+    logger.warn({ userId, disease: result.disease }, 'Chemical advice removed from vision result')
+  }
+  if (descriptionIncludesChemicalAdvice) {
+    logger.warn({ userId, disease: result.disease }, 'Chemical instructions removed from vision description')
+  }
+
+  return {
+    ...result,
+    description: safeDescription(result.description),
+    treatment: {
+      pesticide: 'Chemical recommendations are not provided by FarmLens.',
+      dosage: 'N/A',
+      schedule: 'N/A',
+    },
+  }
 }

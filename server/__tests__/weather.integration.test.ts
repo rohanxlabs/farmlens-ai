@@ -55,6 +55,11 @@ describe('GET /api/weather', () => {
     expect(res.status).toBe(400)
   })
 
+  it('rejects out-of-range and partially numeric coordinate strings', async () => {
+    expect((await request(app).get('/api/weather?lat=91&lon=0')).status).toBe(400)
+    expect((await request(app).get('/api/weather?lat=40north&lon=20')).status).toBe(400)
+  })
+
   it('returns 200 with weather and advisory on valid coords', async () => {
     mockFetchWeather.mockResolvedValue(fakeWeather)
     mockGenerateAdvisory.mockReturnValue(fakeAdvisory)

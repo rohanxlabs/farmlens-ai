@@ -8,6 +8,7 @@ import { generateInsights } from '../services/insightEngine'
 import { narrateInsight } from '../services/insightNarrator'
 import { saveInsights, getInsights } from '../services/insightRepository'
 import logger from '../services/logger'
+import { validateCoordinates } from '../services/coordinates'
 
 const router = Router()
 
@@ -19,6 +20,14 @@ const router = Router()
 router.post('/generate', requireAuth, async (req: AuthedRequest, res) => {
   try {
     const userId = req.user!.id
+
+    const body = typeof req.body === 'object' && req.body !== null
+      ? req.body as { lat?: unknown; lon?: unknown }
+      : {}
+    const coordinates = validateCoordinates(body.lat, body.lon)
+    if (coordinates.status === 'invalid') {
+      return res.status(400).json({ error: coordinates.message })
+    }
 
     // Load fields + all recent scans (up to 200 so rule engine has enough history)
     const [fields, scans] = await Promise.all([
@@ -37,10 +46,9 @@ router.post('/generate', requireAuth, async (req: AuthedRequest, res) => {
       weatherCode: 0,
       isDay: true,
     }
-    const { lat, lon } = req.body
-    if (typeof lat === 'number' && typeof lon === 'number') {
+    if (coordinates.status === 'valid') {
       try {
-        weather = await fetchWeather(lat, lon)
+        weather = await fetchWeather(coordinates.lat, coordinates.lon)
       } catch {
         // Weather fetch failed — proceed with neutral defaults
       }

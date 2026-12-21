@@ -22,7 +22,7 @@ export type ChatMessage = {
 export async function chatCompletion(messages: ChatMessage[]): Promise<string> {
   const groq = getClient()
   const completion = await groq.chat.completions.create({
-    model: process.env.GROQ_CHAT_MODEL || 'llama-3.3-70b-versatile',
+    model: process.env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b',
     messages,
     max_tokens: 300
   })
@@ -31,8 +31,19 @@ export async function chatCompletion(messages: ChatMessage[]): Promise<string> {
 
 // ── Agentic tool-calling loop ─────────────────────────────────────────────────
 
-const CHAT_MODEL = () => process.env.GROQ_CHAT_MODEL || 'llama-3.3-70b-versatile'
+const CHAT_MODEL = () => process.env.GROQ_CHAT_MODEL || 'openai/gpt-oss-120b'
 const MAX_TOOL_ITERATIONS = 3
+
+export function getToolResultError(result: string): string | undefined {
+  try {
+    const parsed = JSON.parse(result) as { error?: unknown }
+    return parsed && typeof parsed === 'object' && typeof parsed.error === 'string'
+      ? parsed.error
+      : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Sends `messages` to the model with the standard chat tools available.
@@ -106,11 +117,18 @@ export async function chatCompletionWithTools(
     for (const toolCall of choice.message.tool_calls) {
       const toolT0 = Date.now()
       let toolResult: string
+      let toolError: string | undefined
       try {
-        const args = JSON.parse(toolCall.function.arguments || '{}') as Record<string, unknown>
+        const argsValue: unknown = JSON.parse(toolCall.function.arguments || '{}')
+        if (!argsValue || typeof argsValue !== 'object' || Array.isArray(argsValue)) {
+          throw new Error('Tool arguments must be a JSON object')
+        }
+        const args = argsValue as Record<string, unknown>
         toolResult = await executeTool(toolCall.function.name, args, ctx)
+        toolError = getToolResultError(toolResult)
       } catch (err) {
-        toolResult = JSON.stringify({ error: err instanceof Error ? err.message : String(err) })
+        toolError = err instanceof Error ? err.message : String(err)
+        toolResult = JSON.stringify({ error: toolError })
       }
       const toolLatency = Date.now() - toolT0
 
@@ -119,8 +137,9 @@ export async function chatCompletionWithTools(
         callType: `tool_call:${toolCall.function.name}`,
         model,
         promptVersion: 'v1',
-        success: true,
-        latencyMs: toolLatency
+        success: toolError === undefined,
+        latencyMs: toolLatency,
+        errorMessage: toolError,
       })
 
       msgs.push({

@@ -31,6 +31,7 @@ import axios from 'axios'
 import { pool } from '../db/pool'
 import { runMigrations } from '../db/migrate'
 import { EMBEDDING_MODEL } from '../services/retrieval'
+import { validateEmbeddingVector } from '../services/embeddingValidation'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -116,7 +117,7 @@ async function embedChunk(text: string, apiKey: string): Promise<number[]> {
       timeout: 30_000,
     }
   )
-  return response.data.data[0].embedding as number[]
+  return validateEmbeddingVector(response.data.data?.[0]?.embedding)
 }
 
 // ── DB helpers ────────────────────────────────────────────────────────────────
@@ -203,6 +204,7 @@ async function main(): Promise<void> {
   let totalChunks = 0
   let skipped = 0
   let upserted = 0
+  let failed = 0
 
   for (const filename of files) {
     const filePath = path.join(KNOWLEDGE_DIR, filename)
@@ -216,15 +218,16 @@ async function main(): Promise<void> {
     const existingMap = new Map(existing.map(e => [e.chunk_index, e.content_hash]))
 
     let fileUpserted = 0
+    let fileFailed = 0
 
     for (let i = 0; i < chunks.length; i++) {
+      totalChunks++
       const chunk = chunks[i]
       const chunkHash = hashContent(chunk)
 
       if (existingMap.get(i) === chunkHash) {
         // Chunk unchanged — skip embedding call
         skipped++
-        totalChunks++
         continue
       }
 
@@ -234,7 +237,6 @@ async function main(): Promise<void> {
         await upsertChunk(filename, i, chunk, embedding)
         fileUpserted++
         upserted++
-        totalChunks++
 
         // Rate-limit pause between API calls
         if (i < chunks.length - 1) {
@@ -243,14 +245,19 @@ async function main(): Promise<void> {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         console.log(`\n    ⚠ chunk ${i} embedding failed: ${message}`)
-        totalChunks++
+        failed++
+        fileFailed++
       }
     }
 
-    // Remove any stale chunks if the document got shorter
-    await deleteStaleChunks(filename, chunks.length)
+    // Keep prior tail rows if this file was only partly ingested.
+    if (fileFailed === 0) {
+      await deleteStaleChunks(filename, chunks.length)
+    }
 
-    console.log(fileUpserted > 0 ? `✓ (${fileUpserted} upserted)` : `✓ (unchanged)`)
+    console.log(fileFailed > 0
+      ? `INCOMPLETE (${fileUpserted} upserted, ${fileFailed} failed)`
+      : fileUpserted > 0 ? `✓ (${fileUpserted} upserted)` : `✓ (unchanged)`)
   }
 
   // Final count query
@@ -263,10 +270,14 @@ async function main(): Promise<void> {
   console.log(`  Total chunks processed : ${totalChunks}`)
   console.log(`  Upserted (new/changed) : ${upserted}`)
   console.log(`  Skipped (unchanged)    : ${skipped}`)
+  console.log(`  Failed                 : ${failed}`)
   console.log(`  knowledge_chunks rows  : ${rowCount}`)
   console.log(`${'─'.repeat(50)}\n`)
 
   await pool.end()
+  if (failed > 0) {
+    process.exitCode = 1
+  }
 }
 
 main().catch(err => {

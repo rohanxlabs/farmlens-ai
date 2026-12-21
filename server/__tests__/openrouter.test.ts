@@ -19,6 +19,12 @@ jest.mock('axios')
 import axios from 'axios'
 const mockPost = axios.post as jest.Mock
 
+jest.mock('../services/retrieval', () => ({
+  retrieveRelevant: jest.fn().mockResolvedValue([]),
+}))
+import { retrieveRelevant } from '../services/retrieval'
+const mockRetrieve = retrieveRelevant as jest.Mock
+
 // ── Mock the cache ────────────────────────────────────────────────────────────
 jest.mock('../services/scanCache', () => ({
   hashImageBuffer: jest.fn().mockReturnValue('deadbeef00000000'),
@@ -50,6 +56,14 @@ const validJsonContent = JSON.stringify({
   treatment: { pesticide: 'None required', dosage: 'N/A', schedule: 'N/A' },
   description: 'Plant is healthy. No action needed.',
 })
+const diseasedJsonContent = JSON.stringify({
+  disease: 'Candidate: Early Blight',
+  confidence: 70,
+  severity: 'Medium',
+  affectedArea: '20%',
+  treatment: { pesticide: 'Example chemical', dosage: '2 ml/L', schedule: 'Weekly' },
+  description: 'Visible concentric leaf spots.',
+})
 
 const fakeImageBuffer = Buffer.from('fake-image')
 
@@ -67,6 +81,8 @@ jest.mock('../services/aiSafetyFilter', () => ({
 afterEach(() => {
   process.env = { ...originalEnv }
   mockPost.mockReset()
+  mockRetrieve.mockReset()
+  mockRetrieve.mockResolvedValue([])
   // Use mockClear (not mockReset) so the mockResolvedValue implementation is preserved
   mockGetCached.mockClear()
   mockGetCached.mockResolvedValue(null)
@@ -91,6 +107,19 @@ describe('analyzeImage — cache', () => {
     expect(mockPost).not.toHaveBeenCalled()
   })
 
+  it('ignores legacy disease cache entries that lack the current advice metadata', async () => {
+    mockGetCached.mockResolvedValueOnce({
+      disease: 'Early Blight', confidence: 78, severity: 'Medium', affectedArea: '20%',
+      treatment: { pesticide: 'Old cached chemical', dosage: '2 ml/L', schedule: 'Weekly' },
+      description: 'Old cached answer with appended reference context.',
+    })
+    mockPost.mockResolvedValueOnce(fakeApiResponse(diseasedJsonContent))
+
+    await analyzeImage(fakeImageBuffer, 'image/jpeg')
+
+    expect(mockPost).toHaveBeenCalledTimes(1)
+  })
+
   it('stores result in cache after a successful API call', async () => {
     mockPost.mockResolvedValueOnce(fakeApiResponse(validJsonContent))
 
@@ -100,6 +129,74 @@ describe('analyzeImage — cache', () => {
       'deadbeef00000000',
       expect.objectContaining({ disease: 'Healthy' })
     )
+  })
+
+  it('bypasses both cache reads and writes when requested for evaluation', async () => {
+    mockPost.mockResolvedValueOnce(fakeApiResponse(validJsonContent))
+
+    await analyzeImage(fakeImageBuffer, 'image/jpeg', undefined, { bypassCache: true })
+
+    expect(mockGetCached).not.toHaveBeenCalled()
+    expect(mockSetCached).not.toHaveBeenCalled()
+    expect(mockPost).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns successful model attribution directly from the provider call', async () => {
+    mockPost.mockResolvedValueOnce(fakeApiResponse(validJsonContent))
+    const onModelCall = jest.fn()
+
+    await analyzeImage(fakeImageBuffer, 'image/jpeg', undefined, { onModelCall })
+
+    expect(onModelCall).toHaveBeenCalledWith(expect.objectContaining({
+      model: 'google/gemma-4-31b-it:free',
+      promptVersion: expect.any(String),
+      latencyMs: expect.any(Number),
+    }))
+  })
+
+  it('adds only non-chemical bullet guidance and cites the contributing knowledge source', async () => {
+    mockPost.mockResolvedValueOnce(fakeApiResponse(diseasedJsonContent))
+    mockRetrieve.mockResolvedValueOnce([{
+      id: 1,
+      source_file: 'tomato_early_blight_treatment.md',
+      chunk_index: 0,
+      content: [
+        '- Irrigate at the base of the plant rather than overhead to keep foliage dry.',
+        '- Rotate crops for two to three seasons.',
+        '- Mancozeb 75WP at 2.0 g per litre every seven days.',
+      ].join('\n'),
+      similarity: 0.9,
+    }])
+
+    const result = await analyzeImage(fakeImageBuffer, 'image/jpeg')
+
+    expect(mockRetrieve).toHaveBeenCalledWith(
+      'Candidate: Early Blight non-chemical cultural integrated pest management',
+      3,
+      undefined
+    )
+    expect(result.managementAdvice).toEqual([
+      'Irrigate at the base of the plant rather than overhead to keep foliage dry.',
+      'Rotate crops for two to three seasons.',
+    ])
+    expect(result.sources).toEqual(['tomato_early_blight_treatment.md'])
+    expect(result.description).toBe('Visible concentric leaf spots.')
+  })
+
+  it('returns a clear safe fallback when retrieval has no usable evidence', async () => {
+    mockPost.mockResolvedValueOnce(fakeApiResponse(diseasedJsonContent))
+    mockRetrieve.mockResolvedValueOnce([{
+      id: 2,
+      source_file: 'fungicide_reference.md',
+      chunk_index: 1,
+      content: '- Apply fungicide at 2 ml per litre every seven days.',
+      similarity: 0.8,
+    }])
+
+    const result = await analyzeImage(fakeImageBuffer, 'image/jpeg')
+
+    expect(result.managementAdvice?.[0]).toMatch(/No source-supported non-chemical guidance/)
+    expect(result.sources).toEqual([])
   })
 })
 
@@ -156,14 +253,39 @@ describe('analyzeImage — model selection', () => {
     const rateLimitError: any = new Error('rate limited')
     rateLimitError.response = { data: { error: { code: 429, message: 'Rate limited' } } }
 
-    // All 3 free models fail
+    // Both configured free models fail
     mockPost
-      .mockRejectedValueOnce(rateLimitError)
       .mockRejectedValueOnce(rateLimitError)
       .mockRejectedValueOnce(rateLimitError)
 
     await expect(analyzeImage(fakeImageBuffer, 'image/jpeg')).rejects.toMatchObject({
       rateLimited: true,
     })
+  })
+
+  it('does not fall back on malformed-request errors (400)', async () => {
+    delete process.env.OPENROUTER_PAID_MODEL
+    delete process.env.OPENROUTER_VISION_MODEL
+
+    const badRequest: any = new Error('bad request')
+    badRequest.response = { status: 400, data: { error: { code: 400, message: 'Bad request' } } }
+    mockPost.mockRejectedValueOnce(badRequest)
+
+    await expect(analyzeImage(fakeImageBuffer, 'image/jpeg')).rejects.toThrow('Failed to analyze image with AI')
+    expect(mockPost).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back when the provider returns an availability status', async () => {
+    delete process.env.OPENROUTER_PAID_MODEL
+    delete process.env.OPENROUTER_VISION_MODEL
+
+    const unavailable: any = new Error('provider unavailable')
+    unavailable.response = { status: 503, data: { error: { message: 'Provider unavailable' } } }
+    mockPost.mockRejectedValueOnce(unavailable)
+    mockPost.mockResolvedValueOnce(fakeApiResponse(validJsonContent))
+
+    const result = await analyzeImage(fakeImageBuffer, 'image/jpeg')
+    expect(result.disease).toBe('Healthy')
+    expect(mockPost).toHaveBeenCalledTimes(2)
   })
 })

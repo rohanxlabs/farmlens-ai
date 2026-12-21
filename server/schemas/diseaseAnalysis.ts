@@ -11,9 +11,10 @@ export const DiseaseAnalysisSchema = z.object({
     schedule: z.string(),
   }),
   description: z.string(),
-  /** Source files from the knowledge base that grounded this recommendation.
-   *  Populated by the RAG layer in openrouter.ts; absent for healthy/non-crop results. */
+  /** Source files that supplied farmer-facing non-chemical guidance. */
   sources: z.array(z.string()).optional(),
+  /** Server-selected non-chemical guidance extracted from retrieved references. */
+  managementAdvice: z.array(z.string()).optional(),
 })
 
 export type DiseaseAnalysis = z.infer<typeof DiseaseAnalysisSchema>

@@ -6,6 +6,8 @@ import type { AuthedRequest } from '../middleware/auth'
 import { requireAuth } from '../middleware/auth'
 import logger from '../services/logger'
 import { getRateLimitStore } from '../services/rateLimitStore'
+import { sanitizeChemicalAdviceText } from '../services/aiSafetyFilter'
+import { validateCoordinates } from '../services/coordinates'
 
 const rateLimitStore = getRateLimitStore();
 
@@ -58,9 +60,16 @@ router.post('/', chatRateLimit, requireAuth, chatUserRateLimit, async (req, res)
         content: String(msg.content).slice(0, MAX_CONTENT_LENGTH)
       }))
 
-    const { lat, lon } = req.body as { lat?: unknown; lon?: unknown }
-    const latNum = typeof lat === 'number' ? lat : undefined
-    const lonNum = typeof lon === 'number' ? lon : undefined
+    const body = typeof req.body === 'object' && req.body !== null
+      ? req.body as { lat?: unknown; lon?: unknown }
+      : {}
+    const { lat, lon } = body
+    const coordinates = validateCoordinates(lat, lon)
+    if (coordinates.status === 'invalid') {
+      return res.status(400).json({ error: coordinates.message })
+    }
+    const latNum = coordinates.status === 'valid' ? coordinates.lat : undefined
+    const lonNum = coordinates.status === 'valid' ? coordinates.lon : undefined
 
     const authedReq = req as AuthedRequest
     const userId = authedReq.user!.id
@@ -68,17 +77,17 @@ router.post('/', chatRateLimit, requireAuth, chatUserRateLimit, async (req, res)
     const messages: ChatMessage[] = [
       {
         role: 'system',
-        content: `You are an expert AI Farm Advisor with deep knowledge of crop diseases, soil health, irrigation, seasonal farming, pest control, and organic/conventional farming practices.
+        content: `You are an AI Farm Advisor for crop-health decision support. Clearly distinguish observations from uncertain candidate diagnoses.
 
 You have access to the following tools to fetch real data for this user:
 - get_field_health: retrieves health scores and crop details for the user's fields
 - get_recent_scans: retrieves recent disease scan results for the user's crops
 - get_weather_forecast: retrieves current weather and 7-day forecast for the user's location
-- search_knowledge_base: searches a curated agricultural knowledge base for treatment protocols, fungicide programmes, safe dosing, IPM strategies, and resistance management guides
+- search_knowledge_base: searches curated references for non-chemical cultural and IPM management information with source filenames
 
-Before answering any question about the user's specific fields, crops, diseases, or local weather, call the relevant tool to get accurate data rather than guessing or giving generic advice. When answering questions about treatment options, fungicide dosing, or disease management, call search_knowledge_base first to ground your answer in reference information. When you use search_knowledge_base results, cite the source file names in your response so the user can verify the information.
+Before answering questions about the user's fields, crops, diseases, or local weather, call the relevant tool. For disease-management questions, search the knowledge base and cite source filenames when evidence is returned. Do not provide pesticide or other chemical product names, dosages, mixing instructions, spray schedules, or harvest intervals, even if they appear in user history or reference material. For those requests, explain that FarmLens does not provide chemical application advice and recommend a local agricultural extension specialist.
 
-Keep responses concise (2-4 sentences), practical, and farmer-friendly. Always give actionable advice.`
+Keep responses concise (2-4 sentences), practical, and farmer-friendly. Do not present an AI candidate as a confirmed diagnosis.`
       },
       ...sanitisedHistory,
       {
@@ -88,7 +97,7 @@ Keep responses concise (2-4 sentences), practical, and farmer-friendly. Always g
     ]
 
     const reply = await chatCompletionWithTools(messages, { userId, lat: latNum, lon: lonNum })
-    res.json({ reply })
+    res.json({ reply: sanitizeChemicalAdviceText(reply) })
   } catch (err) {
     logger.error({ err }, 'Chat error')
     res.status(500).json({ error: 'Chat failed' })

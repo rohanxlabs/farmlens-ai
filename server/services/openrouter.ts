@@ -7,10 +7,18 @@ import { logAiCall } from './aiCallLogger';
 import { hashImageBuffer, getCachedResult, setCachedResult } from './scanCache';
 import { applySafetyFilter } from './aiSafetyFilter';
 import { retrieveRelevant } from './retrieval';
+import { extractNonChemicalEvidence } from './knowledgeGuidance';
 import logger from './logger';
 
 // Re-export the type so callers that imported it from here continue to work
 export type { DiseaseAnalysis };
+
+export interface AnalyzeImageOptions {
+  /** Skip both cache reads and writes. Intended for independent evaluation calls. */
+  bypassCache?: boolean;
+  /** Receives the provider model and elapsed time for the successful vision request. */
+  onModelCall?: (call: { model: string; latencyMs: number; promptVersion: string }) => void;
+}
 
 // Shape of error body returned by OpenRouter's API
 interface OpenRouterErrorBody {
@@ -35,7 +43,6 @@ interface OpenRouterErrorBody {
 const FREE_VISION_MODELS = [
   'google/gemma-4-31b-it:free',
   'google/gemma-4-26b-a4b-it:free',
-  'nvidia/nemotron-nano-12b-v2-vl:free',
 ];
 
 function buildModelList(): string[] {
@@ -252,42 +259,32 @@ async function callOpenRouter(
 
 /**
  * Augments a disease analysis result with RAG-retrieved knowledge chunks.
- * Retrieves top-3 chunks for "<disease> treatment" and appends them as
- * additional context to the description and records the source files.
+ * Retrieves top-3 chunks for non-chemical management, extracts bullet guidance
+ * without chemical application content, and records contributing source files.
  *
  * Only runs for actionable disease results — not for "Healthy" or
- * "Not a crop image", which need no treatment grounding.
+ * "Not a crop image", which needs no management guidance.
  */
 async function augmentWithKnowledge(
   result: DiseaseAnalysis,
   userId?: string
 ): Promise<DiseaseAnalysis> {
-  const skipDiseases = ['Healthy', 'Not a crop image'];
-  if (skipDiseases.some(d => result.disease.toLowerCase().includes(d.toLowerCase()))) {
+  const disease = result.disease.toLowerCase()
+  if (disease === 'healthy' || disease === 'not a crop image') {
     return result;
   }
 
-  const query = `${result.disease} treatment management`;
+  const query = `${result.disease} non-chemical cultural integrated pest management`;
   const chunks = await retrieveRelevant(query, 3, userId);
+  const { advice, sources } = extractNonChemicalEvidence(chunks)
 
-  if (chunks.length === 0) {
-    return result;
-  }
-
-  const sources = [...new Set(chunks.map(c => c.source_file))];
-
-  // Append a concise knowledge note to the description so the LLM-generated
-  // description is grounded by reference content. The treatment fields
-  // themselves are not overwritten — the safety filter still governs them.
-  const knowledgeContext = chunks
-    .map(c => `[${c.source_file}] ${c.content.slice(0, 300)}`)
-    .join('\n---\n');
-
-  const augmentedDescription =
-    result.description +
-    `\n\nReference context from knowledge base:\n${knowledgeContext}`;
-
-  return { ...result, description: augmentedDescription, sources };
+  return {
+    ...result,
+    managementAdvice: advice.length > 0
+      ? advice
+      : ['No source-supported non-chemical guidance was found for this candidate. Ask a local agricultural extension specialist to confirm the symptoms and next steps.'],
+    sources,
+  };
 }
 
 // ── Public entry point ────────────────────────────────────────────────────────
@@ -295,7 +292,8 @@ async function augmentWithKnowledge(
 export async function analyzeImage(
   imageBuffer: Buffer,
   mimeType: string,
-  userId?: string
+  userId?: string,
+  options: AnalyzeImageOptions = {}
 ): Promise<DiseaseAnalysis> {
   const apiKey = process.env.OPENROUTER_API_KEY;
 
@@ -307,10 +305,16 @@ export async function analyzeImage(
   // Hash is computed on the already-processed buffer (sharp-normalised JPEG)
   // so visually identical images uploaded in different source formats still hit.
   const imageHash = hashImageBuffer(imageBuffer);
-  const cached = await getCachedResult(imageHash);
+  const cached = options.bypassCache ? null : await getCachedResult(imageHash);
   if (cached) {
-    logger.info({ imageHash: imageHash.slice(0, 12), userId }, 'scan_cache hit — skipping AI call');
-    return cached;
+    const disease = cached.disease.trim().toLowerCase();
+    const usesCurrentAdviceBoundary =
+      disease === 'healthy' || disease === 'not a crop image' || Array.isArray(cached.managementAdvice);
+    if (usesCurrentAdviceBoundary) {
+      logger.info({ imageHash: imageHash.slice(0, 12), userId }, 'scan_cache hit — skipping AI call');
+      return applySafetyFilter(cached, userId);
+    }
+    logger.info({ imageHash: imageHash.slice(0, 12), userId }, 'Ignoring legacy scan_cache result without current advice metadata');
   }
 
   const base64Image = imageBuffer.toString('base64');
@@ -320,39 +324,56 @@ export async function analyzeImage(
   let lastError: Error = new Error('No models available');
 
   for (const model of modelsToTry) {
+    const modelCallStart = Date.now();
     try {
       const result = await callOpenRouter(apiKey, model, dataUrl, DISEASE_ANALYSIS_PROMPT, userId);
+      options.onModelCall?.({
+        model,
+        latencyMs: Date.now() - modelCallStart,
+        promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      });
       if (model !== modelsToTry[0]) {
         logger.info({ model, userId }, 'Image analysis succeeded with fallback model');
       }
 
       // ── RAG augmentation ─────────────────────────────────────────────────
-      // Retrieve relevant treatment knowledge and annotate the result with
-      // source citations. Failures are silent — the scan result is returned
-      // as-is without knowledge grounding if retrieval is unavailable.
+      // Retrieve non-chemical management guidance with source citations.
+      // Retrieval failures produce a visible safe fallback in the result.
       const augmented = await augmentWithKnowledge(result, userId).catch(err => {
-        logger.warn({ err }, 'Knowledge augmentation failed — returning unaugmented result');
-        return result;
+        logger.warn({ err }, 'Knowledge augmentation failed — returning safe fallback guidance');
+        return {
+          ...result,
+          managementAdvice: ['No source-supported non-chemical guidance is available. Ask a local agricultural extension specialist to confirm the symptoms and next steps.'],
+          sources: [],
+        };
       });
 
       // Store in cache before returning (async — don't await to keep response fast)
-      setCachedResult(imageHash, augmented).catch(err =>
-        logger.warn({ err }, 'Failed to store result in scan_cache')
-      );
+      if (!options.bypassCache) {
+        setCachedResult(imageHash, augmented).catch(err =>
+          logger.warn({ err }, 'Failed to store result in scan_cache')
+        );
+      }
       return augmented;
     } catch (err) {
       const axiosErr = err as AxiosError<OpenRouterErrorBody>;
-      const status: number | undefined = axiosErr.response?.data?.error?.code;
+      const status: number | undefined = axiosErr.response?.status ?? axiosErr.response?.data?.error?.code;
       const message: string = axiosErr.response?.data?.error?.message ?? (err instanceof Error ? err.message : String(err));
+      options.onModelCall?.({
+        model,
+        latencyMs: Date.now() - modelCallStart,
+        promptVersion: DISEASE_ANALYSIS_PROMPT_VERSION,
+      });
       logger.warn({ model, status: status ?? 'unknown', message }, 'OpenRouter model failed');
 
-      // Only fall through to next model on rate-limit (429) or not-found (404/400)
-      if (status === 429 || status === 404 || status === 400) {
+      // Fall through only for model/provider availability failures. A 400 can
+      // indicate a malformed request, so surface it instead of hiding the bug.
+      if (status === 404 || status === 429 || status === 502 || status === 503 || status === 504) {
         lastError = new Error(message);
         continue;
       }
 
-      // Any other error (auth, bad request, parse failure) — surface immediately
+      // Any other error (auth, malformed request, parse failure) surfaces immediately.
       logger.error({ err: axiosErr.response?.data ?? message }, 'OpenRouter API error');
       throw new Error('Failed to analyze image with AI', { cause: err });
     }

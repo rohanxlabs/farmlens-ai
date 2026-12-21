@@ -211,6 +211,20 @@ describe('POST /api/chat', () => {
     expect(ctx.lon).toBeUndefined()
   })
 
+  it.each([
+    { lat: 91, lon: 0 },
+    { lat: Number.NaN, lon: 0 },
+    { lat: 40 },
+    { lat: '40', lon: '20' },
+  ])('returns 400 for invalid or incomplete coordinates: %o', async coords => {
+    const res = await request(app)
+      .post('/api/chat')
+      .set('Authorization', authHeader)
+      .send({ message: 'weather?', ...coords })
+    expect(res.status).toBe(400)
+    expect(mockChatCompletionWithTools).not.toHaveBeenCalled()
+  })
+
   // ── Tool call scoping: executeTool must use the authenticated userId ────────
 
   it('executeTool: get_field_health scopes DB query to the authenticated userId', async () => {
@@ -239,6 +253,19 @@ describe('POST /api/chat', () => {
     // First arg must always be the userId from the JWT
     expect(callArgs[0]).toBe(USER_ID)
     expect(parsed.scans[0].disease).toBe('Early Blight')
+    expect(parsed.scans[0]).not.toHaveProperty('pesticide')
+    expect(parsed.scans[0]).not.toHaveProperty('dosage')
+  })
+
+  it('executeTool rejects malformed arguments instead of silently coercing them', async () => {
+    const { executeTool: realExecuteTool } = jest.requireActual<typeof import('../services/chatTools')>('../services/chatTools')
+
+    await expect(realExecuteTool('get_recent_scans', { limit: 0 }, { userId: USER_ID }))
+      .rejects.toThrow(/Invalid arguments/)
+    await expect(realExecuteTool('search_knowledge_base', { query: '   ' }, { userId: USER_ID }))
+      .rejects.toThrow(/Invalid arguments/)
+    await expect(realExecuteTool('get_weather_forecast', { unexpected: true }, { userId: USER_ID }))
+      .rejects.toThrow(/Invalid arguments/)
   })
 
   it('executeTool: get_field_health with fieldId rejects fields that do not belong to the user', async () => {
