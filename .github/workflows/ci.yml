@@ -9,7 +9,7 @@ on:
 jobs:
   # ── Server: lint · typecheck · test ───────────────────────────────────────
   server:
-    name: Server (lint / typecheck / test)
+    name: Server (lint / typecheck / test / build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,6 +45,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Smoke test built server
+        run: node scripts/smokeBuiltServer.mjs
 
   # ── Client: lint · typecheck · test ───────────────────────────────────────
   client:

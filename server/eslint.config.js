@@ -47,6 +47,6 @@ export default tseslint.config(
   // ── Ignore patterns ────────────────────────────────────────────────────────
   // eslint.config.js itself and plain .js files are not part of the TS project
   {
-    ignores: ['dist/**', 'node_modules/**', '*.js'],
+    ignores: ['dist/**', 'node_modules/**', '*.js', '**/*.mjs'],
   },
 )

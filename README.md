@@ -109,9 +109,10 @@ The current local checks passed with:
 - Server: 23 test suites, 230 tests
 - Client: 8 test files, 55 tests
 - Server and client production builds
+- Built server startup and readiness smoke check
 - Server and client lint commands (they report existing warnings)
 
-CI uses the committed npm lockfiles and runs install, lint, typecheck, tests, and builds.
+CI uses the committed npm lockfiles and runs install, lint, typecheck, tests, builds, and a built-server startup/readiness smoke check.
 
 ## Vision evaluation status
 
