@@ -79,8 +79,8 @@ export default function Landing() {
           className="font-display font-semibold text-ink leading-[1.08] tracking-tight mb-[22px]"
           style={{ fontSize: 'clamp(38px, 6.5vw, 56px)' }}
         >
-          Detect crop disease<br />
-          <em className="not-italic text-rust font-medium">before it spreads</em>
+          Review crop symptoms<br />
+          <em className="not-italic text-rust font-medium">with AI-assisted insights</em>
         </h1>
 
         <p className="text-ink-soft text-[17px] leading-[1.65] max-w-[520px] mx-auto mb-9">
@@ -120,9 +120,9 @@ export default function Landing() {
           style={{ gap: 0 }}
         >
           {[
-              { value: '50+',  label: 'Diseases detected' },
-              { value: '100%', label: 'Run-to-run consistency' },
-              { value: 'Free', label: 'No signup needed' },
+              { value: '4', label: 'Advisor tools' },
+              { value: 'Rules', label: 'Insight triggers' },
+              { value: 'Sources', label: 'Reference guidance' },
             ].map((stat, i, arr) => (
             <div
               key={stat.label}
@@ -208,8 +208,8 @@ export default function Landing() {
             { icon: '📊', title: 'Model estimate', desc: 'See an uncalibrated confidence estimate alongside the image assessment.' },
             { icon: '🌱', title: 'Non-chemical guidance', desc: 'Review source-backed management information when suitable references are available.' },
             { icon: '📱', title: 'Mobile friendly',   desc: 'Works on any device, no app download.' },
-            { icon: '🆓', title: 'Completely free',   desc: 'No signup, no card, no hidden limits.' },
-            { icon: '🌿', title: '50+ diseases',      desc: 'Across all major crop types.' },
+            { icon: '🔑', title: 'Provider access', desc: 'Requires OpenRouter and Groq API access; provider limits or charges may apply.' },
+            { icon: '🌿', title: 'Field and weather context', desc: 'Use your field records and weather in the Farm Advisor.' },
           ].map(f => (
             <div
               key={f.title}
@@ -268,7 +268,7 @@ export default function Landing() {
       <footer className="border-t border-line px-6 py-8 text-center relative z-[1]">
         <p className="text-ink-soft text-[13px] mb-1.5">🌿 FarmLens AI — Built by Rohan</p>
         <p className="font-mono text-[12px]" style={{ color: '#948F79' }}>
-          Powered by Groq · React · Express · Neon PostgreSQL
+          Powered by Groq · React · Express · PostgreSQL + pgvector
         </p>
       </footer>
 
